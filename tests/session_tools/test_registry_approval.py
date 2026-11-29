@@ -127,6 +127,33 @@ def test_register_direct_unregister_get_list_and_global() -> None:
 def test_tool_defaults() -> None:
     tool = Tool(name="t", description="d", func=_bare)
     assert (tool.read_only, tool.concurrent_safe, tool.from_mcp) == (True, True, False)
+    assert tool.codemode is False
+
+
+def test_codemode_hidden_from_schema_but_callable() -> None:
+    registry = ToolRegistry()
+    registry.register_direct("visible", "v", _bare, {})
+    registry.register_direct("hidden", "h", _bare, {}, codemode=True)
+    names = {s["function"]["name"] for s in registry.get_schema()}
+    assert names == {"visible"}
+    assert registry.get("hidden") is not None
+    assert {t.name for t in registry.list_tools()} == {"visible", "hidden"}
+
+
+@pytest.mark.asyncio
+async def test_codemode_tool_host_callable() -> None:
+    registry = ToolRegistry()
+    registry.register_direct("hidden", "h", _bare, {}, codemode=True)
+    assert await registry.call("hidden", x=1) == {"success": True, "result": 2}
+
+
+def test_codemode_preserved_by_shallow_copy() -> None:
+    source = ToolRegistry()
+    source.register_direct("hidden", "h", _bare, {}, codemode=True)
+    copied = ToolRegistry(source)
+    assert copied.get("hidden") is not None
+    assert copied.get("hidden").codemode is True
+    assert {s["function"]["name"] for s in copied.get_schema()} == set()
 
 
 def test_get_schema_and_convert_edges() -> None:

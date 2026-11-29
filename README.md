@@ -240,6 +240,23 @@ guardrails = ToolGuardrails(read_tools=frozenset({"read", "search"}))
 A convenient source is the registry's `Tool.read_only` flags. The default
 set is frozen in `0.x`; changing it is a behavior change, not a patch fix.
 
+`register_direct(..., codemode=True)` registers a host-only tool: hidden from
+`get_schema()` (model visibility) but still callable via `get()`/`call()`.
+`codemode` is model visibility, not execution authorization.
+
+Tools that declare a `turn_context` parameter also receive
+`turn_context.invoke_nested(parent_tool_call_id, tool_call, arguments)`: a
+backward-compatible seam that runs one nested tool call through the same
+behavior/approval/guardrail/cancel chain with `persist=False`. Nested frames
+(`TOOL_CALL`/`TOOL_RESULT`, approvals) stay visible on the parent stream, but
+nothing is written to the model session — only the outer tool result enters
+model context. It exists for host bridges such as a Code Mode host callback
+that must reuse agent policy without polluting the conversation. The nested
+DONE frame is consumed for result mapping only and never forwarded, so a
+nested turn cannot end the outer turn early. Under run(), nested frames are
+additionally yielded inline to stream-only consumers, with the bus emit kept
+exactly-once (never re-emitted on yield).
+
 ### Host ports
 
 ```python

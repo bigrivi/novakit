@@ -563,6 +563,43 @@ async def test_run_without_approval_manager_refuses() -> None:
 
 
 @pytest.mark.asyncio
+async def test_execute_with_abort_parent_cancel_recycles_watchers() -> None:
+    # Arrange: 父任务取消时 tool 与 abort watcher 都被取消并回收。
+    session = _session_with_current()
+    await session.create_session()
+    registry = ToolRegistry()
+    started = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def slow() -> ToolResult:
+        started.set()
+        try:
+            await asyncio.sleep(30)
+        finally:
+            finished.set()
+        return ToolResult(content="slow")
+
+    _register(registry, "slow", slow)
+    invoker, _, _ = await _make_invoker(registry, session)
+    # Act: 执行中取消父任务。
+    task = asyncio.create_task(
+        invoker.execute_with_abort(ToolCall(id="c1", name="slow", arguments="{}"), {})
+    )
+    await asyncio.wait_for(started.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    # Assert: cancellation propagates, tool cleaned, no watcher leaks.
+    assert finished.is_set()
+    leaked = [
+        t
+        for t in asyncio.all_tasks()
+        if t.get_name() in {"tool_slow", "abort_watcher"} and not t.done()
+    ]
+    assert leaked == []
+
+
+@pytest.mark.asyncio
 async def test_run_execute_none_persists_cancelled() -> None:
     # Arrange: execute_with_abort 直接返回 None(覆盖 run 内取消分支)。
     session = _session_with_current()

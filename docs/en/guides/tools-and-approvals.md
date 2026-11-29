@@ -27,6 +27,11 @@ copy another registry (`ToolRegistry(source=...)`) and resolve MCP-backed
 tools by name (`from_mcp`), since per-argument host rules written for
 built-in tools do not transfer to an arbitrary server's schema.
 
+Register a host-only tool with `register_direct(..., codemode=True)`: it
+stays callable via `get()`/`call()` and survives `ToolRegistry(source=...)`
+copies, but `get_schema()` hides it from the model. `codemode` is model
+visibility, not execution authorization.
+
 ## ToolBehavior
 
 Bind cross-cutting logic per tool with `set_behavior`:
@@ -91,6 +96,22 @@ guardrails = ToolGuardrails(read_tools=frozenset({"read", "search"}))
 
 The default set is frozen in `0.x`; changing it is a behavior change, not a
 patch fix.
+
+## Nested tool calls (host bridge)
+
+Tools that declare a `turn_context` parameter receive
+`turn_context.invoke_nested(parent_tool_call_id, tool_call, arguments)`. It
+runs one nested call through the same behavior/approval/guardrail/cancel chain
+via a child `ToolInvoker` with `persist=False`: every nested frame is
+forwarded to the parent stream, but nothing is written to the model session.
+Only the outer tool result enters model context. The seam is backward
+compatible (`ToolContext.invoke_nested` defaults to `None`,
+`ToolInvoker(persist=True)` keeps existing ordering) and exists for host
+bridges such as a Code Mode host callback. The nested DONE frame is consumed
+for result mapping only and never forwarded, so a nested turn cannot end the
+outer turn early. Under `run()`, nested frames are additionally yielded
+inline to stream-only consumers, with the bus emit kept exactly-once
+(never re-emitted on yield).
 
 ## API reference
 

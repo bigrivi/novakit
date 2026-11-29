@@ -52,6 +52,9 @@ class Tool:
     # tools, and those inferences do not transfer to an arbitrary server's
     # schema.
     from_mcp: bool = False
+    # Model visibility, not execution authorization: codemode tools stay
+    # host-callable via get()/call() but are hidden from get_schema().
+    codemode: bool = False
 
 
 class ToolRegistry:
@@ -118,6 +121,7 @@ class ToolRegistry:
         func: Callable,
         params_schema: dict,
         from_mcp: bool = False,
+        codemode: bool = False,
     ) -> None:
         """Register a tool without decorator metadata.
 
@@ -127,6 +131,8 @@ class ToolRegistry:
             func: Sync or async callable to execute.
             params_schema: JSON schema fragment for the tool parameters.
             from_mcp: Whether the tool came from an MCP server.
+            codemode: Hide the tool from the model schema; host execution
+                via get()/call() is unaffected.
         """
         self.tools[name] = Tool(
             name=name,
@@ -134,6 +140,7 @@ class ToolRegistry:
             func=func,
             params_schema=params_schema,
             from_mcp=from_mcp,
+            codemode=codemode,
         )
 
     def unregister(self, name: str) -> None:
@@ -152,6 +159,8 @@ class ToolRegistry:
         """Return all tool schemas for LLM consumption."""
         schemas = []
         for tool in self.tools.values():
+            if tool.codemode:
+                continue
             schemas.append(
                 {
                     # "name": tool.name,

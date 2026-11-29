@@ -9,8 +9,18 @@ All notable changes to `novakit` are documented here. The format follows
 ### Added
 
 - Bilingual English/Chinese docs with English default and /zh/.
+- Backward-compatible nested tool-call seam: `ToolContext.invoke_nested` and
+  `ToolInvoker(persist=False)` / `invoke_nested()` reuse the
+  behavior/approval/guardrail/cancel chain while keeping nested results out of
+  the model session; nested frames stay visible on the parent stream and are
+  yielded inline under `run()` with exactly-once bus emit (Code Mode host
+  bridge).
 - Tutorial-style runnable examples covering all public SDK feature areas, with
   offline CI smoke coverage and a real-provider quickstart.
+- `Tool.codemode` visibility seam: `register_direct(..., codemode=True)` hides
+  a tool from `get_schema()` while `get()`/`call()`/`list_tools()` keep working
+  (model visibility, not execution authorization; preserved by
+  `ToolRegistry(source=...)`).
 
 ## [0.1.0] - 2026-11-26
 
