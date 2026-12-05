@@ -50,6 +50,7 @@ seen_context: dict[str, bool] = {}
         "properties": {"filePath": {"type": "string"}},
         "required": ["filePath"],
     },
+    read_only=True,
 )
 async def read(
     filePath: str = "", turn_context: ToolContext | None = None
@@ -126,6 +127,7 @@ def build_registry() -> tuple[ToolRegistry, TrimBehavior]:
             "properties": {"pattern": {"type": "string"}, "path": {"type": "string"}},
             "required": ["pattern", "path"],
         },
+        read_only=True,
     )
     registry.register_direct(
         name="write_note",
@@ -135,11 +137,12 @@ def build_registry() -> tuple[ToolRegistry, TrimBehavior]:
             "properties": {"path": {"type": "string"}, "text": {"type": "string"}},
             "required": ["path", "text"],
         },
+        read_only=False,
     )
     behavior = TrimBehavior()
     registry.set_behavior("read", behavior)
-    # Decorator-registered tools are read-only by default;
-    # the write tool is explicitly marked as writable.
+    # Read tools are explicitly marked read_only=True (undeclared tools
+    # default to read_only=False); the write tool is explicitly writable.
     write_tool = registry.get("write_note")
     if write_tool is not None:
         write_tool.read_only = False

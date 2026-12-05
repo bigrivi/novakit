@@ -187,7 +187,7 @@ def tool(
     name: str | None = None,
     description: str = "",
     parameters: dict | None = None,
-    read_only: bool = True,
+    read_only: bool = False,
     concurrent_safe: bool = True,
     timeout: float | None = None,
     requires_approval: bool = False,
@@ -205,7 +205,7 @@ def tool(
             parameters are ``turn_context``/``session_id`` (or none at all)
             registers with an empty schema, which changes the schema older
             tools without ``parameters`` expose (previously empty, now real).
-        read_only: Whether the tool only reads state (default True).
+        read_only: Whether the tool only reads state (default False).
         concurrent_safe: Reserved flag for future parallel scheduling (S1);
             currently recorded only and does not affect scheduling.
         timeout: Seconds before execution fails with a timeout result
@@ -273,7 +273,7 @@ class Tool:
     description: str
     func: Callable
     params_schema: dict = field(default_factory=dict)
-    read_only: bool = True
+    read_only: bool = False
     # Reserved for future parallel scheduling (S1); recorded only.
     concurrent_safe: bool = True
     # Seconds before ToolInvoker fails the execution with a timeout result.
@@ -329,7 +329,7 @@ class ToolRegistry:
             description=description,
             func=func,
             params_schema=params_schema,
-            read_only=metadata.get("read_only", True),
+            read_only=metadata.get("read_only", False),
             concurrent_safe=metadata.get("concurrent_safe", True),
             timeout_seconds=metadata.get("timeout"),
             requires_approval=metadata.get("requires_approval", False),
@@ -391,7 +391,7 @@ class ToolRegistry:
         params_schema: dict,
         from_mcp: bool = False,
         codemode: bool = False,
-        read_only: bool = True,
+        read_only: bool = False,
         concurrent_safe: bool = True,
         timeout: float | None = None,
         requires_approval: bool = False,
@@ -407,7 +407,7 @@ class ToolRegistry:
             from_mcp: Whether the tool came from an MCP server.
             codemode: Hide the tool from the model schema; host execution
                 via get()/call() is unaffected.
-            read_only: Whether the tool only reads state (default True).
+            read_only: Whether the tool only reads state (default False).
             concurrent_safe: Reserved flag for future parallel scheduling
                 (S1); currently recorded only and does not affect scheduling.
             timeout: Seconds before execution fails with a timeout result

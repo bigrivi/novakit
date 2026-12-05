@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import sys
 
 import pytest
@@ -49,12 +50,16 @@ def test_env_policy_no_inherit_with_allow_keeps_listed_keys() -> None:
     assert policy.build({"A": "1", "B": "2"}) == {"A": "x", "B": "2", "C": "3"}
 
 
-def test_env_policy_defaults_to_os_environ(
+def test_env_policy_defaults_to_no_inherit_with_path_baseline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("NOVAKIT_TEST_SENTINEL", "here")
-    assert EnvPolicy().build()["NOVAKIT_TEST_SENTINEL"] == "here"
-    assert "NOVAKIT_TEST_SENTINEL" not in EnvPolicy(inherit=False).build()
+    built = EnvPolicy().build()
+    assert "NOVAKIT_TEST_SENTINEL" not in built
+    assert EnvPolicy(inherit=False).build() == built
+    if "PATH" in os.environ:
+        assert built.get("PATH") == os.environ["PATH"]
+    assert EnvPolicy(inherit=True).build()["NOVAKIT_TEST_SENTINEL"] == "here"
 
 
 def test_env_policy_is_frozen() -> None:
@@ -63,7 +68,7 @@ def test_env_policy_is_frozen() -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_process_without_policy_inherits_parent(
+async def test_run_process_without_policy_uses_path_baseline_only(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("NOVAKIT_D6_PARENT", "p")
@@ -74,7 +79,7 @@ async def test_run_process_without_policy_inherits_parent(
         context=context,
     )
     assert result.success is True
-    assert "".join(context.output).strip() == "p"
+    assert "".join(context.output).strip() in ("None", "")
 
 
 @pytest.mark.asyncio

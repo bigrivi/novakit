@@ -6,6 +6,8 @@ All notable changes to `novakit` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
 ### Added
 
 - Custom providers without environment variables or a global registry:
@@ -28,7 +30,7 @@ All notable changes to `novakit` are documented here. The format follows
 - `Agent.create(config, llm, **parts)`: explicit-parts classmethod mirroring
   every `AgentOptions` field as a flat keyword (same names and types; no
   `options=` parameter). `system_prompt`/`agent_key` take `None` to mean
-  "use the `AgentOptions` default", `missing_session` defaults to `"create"`
+  "use the `AgentOptions` default", `missing_session` defaults to `"error"`
   like `AgentOptions`, and construction delegates to `cls(config, llm,
   options=...)`, so subclasses inherit it. Documented alongside
   `__init__`/`from_model` in the bilingual configuration guide with a
@@ -164,8 +166,10 @@ All notable changes to `novakit` are documented here. The format follows
   for `StdioTransport` (`env_policy=` parameter; `create_transport` gains
   `inherit_env`/`env_allow` config keys with explicit `env` still winning)
   and `run_process` (`env_policy=` parameter, `environment=` overriding on
-  top); without a policy both keep the old inherit-everything behavior, which
-  can leak secrets such as API keys to child processes.
+  top); without an explicit policy the 0.2 default applies (minimal `PATH`
+  baseline plus explicit `env`/`environment`, no full inheritance — pass
+  `EnvPolicy(inherit=True)` / `inherit_env=True` to restore), guarding
+  child processes against secret leaks such as API keys.
 - Note: the `0.1.0` entry below says `ToolRegistry.from_mcp`, but no such
   method exists; the marker is the `Tool.from_mcp` field (set via
   `register_direct(..., from_mcp=True)`, as the new bridge does).
@@ -177,6 +181,46 @@ All notable changes to `novakit` are documented here. The format follows
 
 ### Changed
 
+- `SessionContext.turn_count` and `Session.turn_count` are renamed to
+  `user_turn_count` (counting semantics unchanged: user-role messages
+  only). The old `turn_count` attribute stays as a deprecated alias
+  (getter/setter each emit `DeprecationWarning`; `obj.turn_count += 1`
+  keeps working) for one minor release cycle, while keyword construction
+  with `turn_count=...` now raises `TypeError`. No `from_dict`/`to_dict`
+  mapping exists in novakit, so no stored-key translation was needed.
+- 0.2 decision item 1: `Tool.read_only` now defaults to `False` (`@tool`,
+  `ToolRegistry.register_direct`, `Tool` field, and the `register()`
+  metadata fallback). Undeclared tools are write-assumed; mark read tools
+  explicitly with `read_only=True` (fail-closed instead of fail-open).
+  `concurrent_safe` still defaults to `True` and is still recorded only.
+- 0.2 decision item 2: `ToolGuardrails().read_tools` now defaults to an
+  empty set — no tool is auto-classified as read-only. Pass `read_tools`
+  explicitly (e.g. derived from `Tool.read_only`); repeated identical calls
+  still halt via `max_same_call` regardless.
+- 0.2 decision item 3 (B7): `turn_count` now counts user-role messages only
+  (`message_count` still counts every message). `InMemorySession.add_message`
+  bumps `turn_count` only for `role == "user"`, and `rollback_messages`
+  deducts only the deleted user messages. `fork.py` already counted this
+  way; the `SessionContext` NOTE is updated to state the semantics.
+- 0.2 decision item 4 (B6): `AgentOptions.missing_session` and
+  `AgentSessionContext.missing_session` (plus `Agent.create`) now default to
+  `"error"`: an unknown explicit `session_id` raises `SessionNotFoundError`
+  before anything is created. Pass `missing_session="create"` for the old
+  silent-create flow (still logs a `warning`); `session_id=None` is
+  unchanged.
+- 0.2 decision item 6 (D6): child-process environments no longer inherit the
+  parent by default. `EnvPolicy` now defaults to `inherit=False`, building a
+  minimal `PATH` baseline (when the parent has one) plus `extra` — `PATH` is
+  kept so child command lookup and tool startup keep working.
+  `StdioTransport` without an `env_policy` builds the same default plus the
+  explicit `env` dict; `create_transport`'s `inherit_env` now defaults to
+  `False`; `run_process` without an `env_policy`/`environment` spawns with
+  the default policy build instead of inheriting everything. Pass
+  `EnvPolicy(inherit=True)` / `inherit_env=True` / `env_allow` to restore.
+- 0.2 decision item 8: `novakit/llm/stream_trace.py` now uses the shared
+  `PROVIDER_TYPE_OPENAI_RESPONSE` constant (`"openai-response"`, singular)
+  instead of the `"openai-responses"` alias in its usage example, so the
+  trace label cannot drift from the provider name again.
 - D3: tools registered via `@tool` without explicit `parameters` now expose
   an inferred schema (previously empty) whenever the function declares at
   least one non-injected parameter; `register_direct` behavior is unchanged
@@ -193,9 +237,11 @@ All notable changes to `novakit` are documented here. The format follows
 
 - B6: `chat_stream(..., session_id="...")` with an unknown id no longer
   silently creates an unrelated session. The new
-  `AgentOptions.missing_session` (`"create"` default, `"error"` opt-in)
-  controls the behavior: `"create"` keeps the old flow but logs a `warning`
-  naming the requested id, while `"error"` raises the new
+  `AgentOptions.missing_session` (default `"error"` since 0.2 decision
+  item 4, `"create"` opt-in restores the old flow)
+  controls the behavior: `"create"` logs a `warning`
+  naming the requested id and builds a new session, while `"error"` raises
+  the new
   `SessionNotFoundError` (exported from `novakit.session`, message contains
   the id) before anything is created. `session_id=None` is unchanged.
 - B1: `DONE` is now emitted on the `EventBus` exactly once per terminal state.
@@ -214,8 +260,8 @@ All notable changes to `novakit` are documented here. The format follows
   `deque` trimmed to the decision window
   (`max(max_same_call, max_no_write_reads) + 1`), `_last_write_index` is
   adjusted on trim with identical decisions, and `_hash_args` uses `sha256`
-  (still truncated to 16 chars). Thresholds and default `read_tools` are
-  unchanged.
+  (still truncated to 16 chars). Thresholds are unchanged; the default
+  `read_tools` is empty since 0.2 decision item 2.
 - B12: `chat_stream` now raises the new `MissingProviderError` (a
   `RuntimeError` subclass, exported from `novakit.agent`) at the very start
   when no LLM provider is configured, before any session is created or user
@@ -267,8 +313,9 @@ All notable changes to `novakit` are documented here. The format follows
   `await`/`content` internals to the model; failures keep the
   `"Tool error: "` prefix and now also fill the `error` field.
   `CancelledError` still propagates; `ToolRegistry.call` is unchanged.
-- B5: `@tool` and `ToolRegistry.register_direct` accept `read_only` and
-  `concurrent_safe` (both default `True`, semantics unchanged) and record
+- B5: `@tool` and `ToolRegistry.register_direct` accept `read_only`
+  (default `False` since 0.2 decision item 1) and `concurrent_safe`
+  (default `True`, semantics unchanged) and record
   them on `Tool`; the decorator also stamps metadata on the function as
   `__novakit_tool__`, which `register()` prefers over the global
   `_tool_metadata` table (so `@tool(name="x")` on a differently-named

@@ -27,11 +27,11 @@ async def test_create_stores_metadata_and_counters() -> None:
     assert session.workspace_dir == "/tmp/ws"
     assert session.project_id == "proj"
     assert session.metadata == {"k": "v"}
-    assert (session.message_count, session.turn_count) == (0, 0)
+    assert (session.message_count, session.user_turn_count) == (0, 0)
     assert sessions.get_current_session() is session
 
     await sessions.add_message(role="user", content="hello")
-    assert (session.message_count, session.turn_count) == (1, 1)
+    assert (session.message_count, session.user_turn_count) == (1, 1)
 
     defaulted = await InMemorySession().create_session()
     assert defaulted.title == "New Session"
@@ -68,7 +68,7 @@ async def test_rollback_and_generated_title() -> None:
     await sessions.add_message(role="user", content="two")
     assert await sessions.rollback_messages([first.id]) == 1
     assert [m.content for m in await sessions.get_messages()] == ["two"]
-    assert (session.message_count, session.turn_count) == (1, 1)
+    assert (session.message_count, session.user_turn_count) == (1, 1)
 
     assert await sessions.apply_generated_title(session.id, "polished", "draft") is True
     assert session.title == "polished"
@@ -76,6 +76,31 @@ async def test_rollback_and_generated_title() -> None:
 
     assert await sessions.load_session(session.id) is session
     assert await sessions.load_session("nope") is None
+
+
+@pytest.mark.asyncio
+async def test_user_turn_count_counts_only_user_messages() -> None:
+    sessions = InMemorySession()
+    session = await sessions.create_session()
+    await sessions.add_message(role="user", content="hi")
+    await sessions.add_message(role="assistant", content="hello")
+    await sessions.add_message(role="tool", content="result", tool_call_id="call-1")
+    assert (session.message_count, session.user_turn_count) == (3, 1)
+
+
+@pytest.mark.asyncio
+async def test_rollback_decrements_user_turn_count_by_user_messages_only() -> None:
+    sessions = InMemorySession()
+    session = await sessions.create_session()
+    user_message = await sessions.add_message(role="user", content="hi")
+    assistant_message = await sessions.add_message(role="assistant", content="hello")
+    assert (session.message_count, session.user_turn_count) == (2, 1)
+
+    assert await sessions.rollback_messages([assistant_message.id]) == 1
+    assert (session.message_count, session.user_turn_count) == (1, 1)
+
+    assert await sessions.rollback_messages([user_message.id]) == 1
+    assert (session.message_count, session.user_turn_count) == (0, 0)
 
 
 @pytest.mark.asyncio

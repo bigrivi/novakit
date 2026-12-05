@@ -157,8 +157,9 @@ options = AgentOptions(approval_handler=approve)
 ## 终态配对与防护栏
 
 每个向调用方宣告的工具调用都会收到终态结果、错误、
-拒绝或取消结果——在 `ToolInvoker` 内部保证。循环防护栏默认使用
-历史宿主只读工具名以保持兼容。
+拒绝或取消结果——在 `ToolInvoker` 内部保证。循环防护栏默认不把任何
+工具归为只读（`ToolGuardrails().read_tools` 为空集，因此相同重复调用
+仍经 `max_same_call` 熔断）。
 请显式传入自己的集合；一个方便的来源是注册表的
 `Tool.read_only` 标志：
 
@@ -168,7 +169,8 @@ from novakit.agent import ToolGuardrails
 guardrails = ToolGuardrails(read_tools=frozenset({"read", "search"}))
 ```
 
-默认集合在 `0.x` 中冻结；修改它属于行为变更，而非补丁修复。
+空集默认值是 `0.2` 行为变更（此前为冻结的历史宿主集合）；未声明的
+工具同样默认 `read_only=False`，因此请显式标记只读工具。
 
 ## 嵌套工具调用（宿主桥接）
 

@@ -64,7 +64,7 @@ class InMemorySession(SessionProtocol):
         session.workspace_dir = workspace_dir
         session.project_id = project_id
         session.message_count = 0
-        session.turn_count = 0
+        session.user_turn_count = 0
         session.updated_at = now
         async with self._lock:
             self._sessions[session.id] = session
@@ -127,20 +127,28 @@ class InMemorySession(SessionProtocol):
             return 0
         async with self._lock:
             stored = self._messages.get(sid, [])
-            kept = [m for m in stored if m.id not in message_ids]
+            wanted = set(message_ids)
+            kept = [m for m in stored if m.id not in wanted]
             deleted = len(stored) - len(kept)
             if not deleted:
                 return 0
+            deleted_users = sum(
+                1 for m in stored if m.id in wanted and m.role == "user"
+            )
             self._messages[sid] = kept
             now = int(time.time() * 1000)
             session = self._sessions.get(sid)
             if session is not None:
                 session.message_count = max(0, session.message_count - deleted)
-                session.turn_count = max(0, session.turn_count - deleted)
+                session.user_turn_count = max(
+                    0, session.user_turn_count - deleted_users
+                )
                 session.updated_at = now
             if current is not None and current is not session and current.id == sid:
                 current.message_count = max(0, current.message_count - deleted)
-                current.turn_count = max(0, current.turn_count - deleted)
+                current.user_turn_count = max(
+                    0, current.user_turn_count - deleted_users
+                )
                 current.updated_at = now
             return deleted
 
@@ -199,12 +207,13 @@ class InMemorySession(SessionProtocol):
         async with self._lock:
             self._messages.setdefault(session.id, []).append(message)
             stored = self._sessions.get(session.id)
+            turn_bump = 1 if role == "user" else 0
             if stored is not None and stored is not session:
                 stored.message_count += 1
-                stored.turn_count += 1
+                stored.user_turn_count += turn_bump
                 stored.updated_at = now
             session.message_count += 1
-            session.turn_count += 1
+            session.user_turn_count += turn_bump
             session.updated_at = now
         return message
 

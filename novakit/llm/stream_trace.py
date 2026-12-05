@@ -19,7 +19,7 @@ would also destroy the evidence. Keep it cheap enough to leave in - a healthy
 stream logs one line at the start, nothing while it runs, and one at the end.
 
 Usage:
-    trace = StreamTrace("openai-responses", model)
+    trace = StreamTrace(PROVIDER_TYPE_OPENAI_RESPONSE, model)
     trace.opened()
     while True:
         ...
@@ -32,6 +32,10 @@ from __future__ import annotations
 
 import logging
 import time
+
+from novakit.llm.provider import (
+    PROVIDER_TYPE_OPENAI_RESPONSE as PROVIDER_TYPE_OPENAI_RESPONSE,
+)  # Re-exported so the usage example below cannot drift from the provider.
 
 log = logging.getLogger(__name__)
 

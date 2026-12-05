@@ -130,8 +130,27 @@ def test_register_direct_unregister_get_list_and_global() -> None:
 
 def test_tool_defaults() -> None:
     tool = Tool(name="t", description="d", func=_bare)
-    assert (tool.read_only, tool.concurrent_safe, tool.from_mcp) == (True, True, False)
+    assert (tool.read_only, tool.concurrent_safe, tool.from_mcp) == (
+        False,
+        True,
+        False,
+    )
     assert tool.codemode is False
+
+
+def test_tool_read_only_defaults_to_false() -> None:
+    @tool_decorator()
+    def _undeclared() -> str:
+        """Undeclared."""
+        return "ok"
+
+    registry = ToolRegistry()
+    registry.register(_undeclared)
+    assert registry.get("_undeclared") is not None
+    assert registry.get("_undeclared").read_only is False  # type: ignore[union-attr]
+
+    registry.register_direct("plain", "p", _bare, {})
+    assert registry.get("plain").read_only is False  # type: ignore[union-attr]
 
 
 def test_codemode_hidden_from_schema_but_callable() -> None:

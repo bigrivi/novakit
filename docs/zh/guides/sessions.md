@@ -22,8 +22,8 @@ agent = Agent(
 否则 `Agent` 会为你创建一个。两种方式下数据都保留在进程内存中。
 
 按 id 恢复会话时，`AgentOptions(missing_session=...)` 决定未知会话 id
-的含义：`"create"`（默认值）新建一个会话，`"error"` 则抛出
-`SessionNotFoundError`。`Agent.create(...)` 接受同样的
+的含义：`"error"`（默认值）抛出 `SessionNotFoundError`，`"create"`
+则新建一个会话。`Agent.create(...)` 接受同样的
 `missing_session` 关键字。
 
 ## 注入自己的持久化
@@ -46,7 +46,8 @@ agent = Agent(config, llm, options=options)
 `novakit/session/models.py` 定义流经该接缝的纯数据类型：
 
 - `SessionContext`——会话行（id、标题、工作区、路由、分叉血缘、
-  轮次计数）；`SessionContext.create(...)` 用于新建。
+  `user_turn_count`，0.2 由 `turn_count` 改名而来，旧名保留为弃用别名）；
+  `SessionContext.create(...)` 用于新建。
 - `NewMessage`——待持久化的消息（角色、内容、工具调用、令牌
   计数、提供商元数据、时间戳）。
 - `Message`——已分配 id 的持久化消息。

@@ -104,16 +104,15 @@ Why kept: Nova overrides this hook with its catalogue-backed pricing.
 
 Location: `novakit/agent/tool_guardrails.py`.
 
-The default set (`read`, `grep`, `glob`, `web_search`, `web_fetch`,
-`list_skills`, `search_memory`, `list_memories`, `get_state`) keeps
-historical host tool names and is frozen in 0.x; hosts should pass
-`read_tools` explicitly (e.g. derived from `Tool.read_only`).
+Since 0.2 the default is empty (`ToolGuardrails().read_tools ==
+frozenset()`): no tool is auto-classified as read-only, so hosts must pass
+`read_tools` explicitly (e.g. derived from `Tool.read_only`). Repeated
+identical calls still halt via `max_same_call` regardless.
 
-Why kept: changing the default would silently change loop WARN behavior
-for existing hosts.
-
-0.2 plan: keep observing. Revisit the default only in a major version
-with a migration note.
+Why changed (0.2, approved): the historical host-name default silently
+shaped loop WARN behavior for hosts that never opted in; an empty default
+fails closed and matches the `Tool.read_only=False` default for undeclared
+tools.
 
 ## `InMemorySession.update_message_content` — "like Nova" docstring
 
@@ -143,6 +142,24 @@ Why kept (for now): it documents the real caller pair during extraction.
 
 0.2 plan: migrate the wording. Rephrase to "Shared by host foreground
 command tools..." without naming Nova tools; behavior is frozen.
+
+## `SessionContext.turn_count` / `Session.turn_count` rename
+
+Location: `novakit/session/models.py`.
+
+Renamed to `user_turn_count` (counting semantics unchanged: user-role
+messages only). The old `turn_count` attribute remains as a deprecated
+alias on both classes (getter and setter each emit `DeprecationWarning`;
+`obj.turn_count += 1` keeps counting) for one minor release cycle, but
+keyword construction with `turn_count=...` now raises `TypeError`.
+There is no `from_dict`/`to_dict` mapping in novakit, so no stored-key
+translation was needed here.
+
+Why kept (alias): hosts read the counter off session objects; the alias
+keeps those reads working while they migrate.
+
+0.2 plan: migrate. New code uses `user_turn_count`; alias removal will
+be announced again before 0.3.
 
 ## `PromptEnvironment` and skill-list formatting
 

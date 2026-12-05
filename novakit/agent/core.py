@@ -150,7 +150,7 @@ class AgentOptions:
     guardrails: ToolGuardrails | None = None
     guardrails_factory: Callable[[], ToolGuardrails] | None = None
     ports: AgentPorts | None = None
-    missing_session: Literal["create", "error"] = "create"
+    missing_session: Literal["create", "error"] = "error"
     # Compaction shortcut: build a DefaultCompactor over the (in-memory)
     # session instead of hand-wiring ports. Mutually exclusive with
     # ports.compactor; rejected for non-in-memory sessions.
@@ -554,7 +554,7 @@ class Agent:
         guardrails: ToolGuardrails | None = None,
         guardrails_factory: Callable[[], ToolGuardrails] | None = None,
         ports: AgentPorts | None = None,
-        missing_session: Literal["create", "error"] = "create",
+        missing_session: Literal["create", "error"] = "error",
         compaction: CompactionConfig | None = None,
         approval_handler: Callable[[ApprovalRequest], Awaitable[bool]] | None = None,
     ) -> Agent:
@@ -572,7 +572,7 @@ class Agent:
         ``system_prompt``/``agent_key`` use ``None`` to mean "take the
         ``AgentOptions`` default" (``""`` and ``DEFAULT_AGENT_KEY``), so an
         explicit empty string or the default key stays expressible;
-        ``missing_session`` defaults to ``"create"`` exactly like
+        ``missing_session`` defaults to ``"error"`` exactly like
         ``AgentOptions`` and passes through directly.
 
         Subclassing is cooperative: ``cls(config, llm, options=...)`` is the
@@ -595,8 +595,8 @@ class Agent:
             guardrails: Request-scoped loop observations.
             guardrails_factory: Rebuilds guardrails per request when set.
             ports: Host ports (compactor, approval, begin-turn hook).
-            missing_session: ``"create"`` builds a new session for an
-                unknown id; ``"error"`` raises ``SessionNotFoundError``.
+            missing_session: ``"error"`` raises ``SessionNotFoundError`` for an
+                unknown id; ``"create"`` builds a new session instead.
             compaction: Shortcut building a ``DefaultCompactor`` over the
                 in-memory session; mutually exclusive with
                 ``ports.compactor``.

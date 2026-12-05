@@ -264,8 +264,9 @@ agent.resolve_approval(request_id, approved)
 Inject a different manager through `AgentPorts(approval=...)` when the host has
 its own approval policy.
 
-Loop guardrails default to the historical host read-tool names for
-compatibility. Pass your own set explicitly:
+Loop guardrails classify no tool as read-only by default
+(`ToolGuardrails().read_tools` is empty, so repeated identical calls still
+halt via `max_same_call`). Pass your own set explicitly:
 
 ```python
 from novakit.agent import ToolGuardrails
@@ -273,8 +274,10 @@ from novakit.agent import ToolGuardrails
 guardrails = ToolGuardrails(read_tools=frozenset({"read", "search"}))
 ```
 
-A convenient source is the registry's `Tool.read_only` flags. The default
-set is frozen in `0.x`; changing it is a behavior change, not a patch fix.
+A convenient source is the registry's `Tool.read_only` flags. The empty
+default is a `0.2` behavior change (previously a frozen historical host
+set); undeclared tools also default to `read_only=False`, so mark read
+tools explicitly.
 
 `register_direct(..., codemode=True)` registers a host-only tool: hidden from
 `get_schema()` (model visibility) but still callable via `get()`/`call()`.

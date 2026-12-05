@@ -17,6 +17,7 @@ class MemoryForkStore:
         self.sessions: dict[str, dict[str, Any]] = {}
         self.messages: dict[str, list[Message]] = {}
         self.routes: dict[str, tuple[str | None, str | None, str | None]] = {}
+        self.user_turn_counts: dict[str, int] = {}
 
     async def get_session(self, session_id: str) -> dict[str, Any] | None:
         session = self.sessions.get(session_id)
@@ -33,6 +34,7 @@ class MemoryForkStore:
             "workspace_dir": session.workspace_dir,
             "project_id": session.project_id,
         }
+        self.user_turn_counts[session.id] = session.user_turn_count
 
     async def set_session_route(
         self,
@@ -125,6 +127,7 @@ async def test_fork_copies_whole_history_metadata_and_route() -> None:
     assert copied[1].tool_calls == [{"id": "call-1", "name": "read"}]
     assert copied[2].tool_call_id == "call-1"
     assert len(store.messages["source"]) == 3
+    assert store.user_turn_counts[forked_id] == 1
 
 
 @pytest.mark.asyncio

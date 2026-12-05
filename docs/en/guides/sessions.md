@@ -23,9 +23,9 @@ instance explicitly; otherwise the `Agent` creates one for you. Either way the
 data stays in process memory.
 
 When resuming by id, `AgentOptions(missing_session=...)` decides what an
-unknown session id means: `"create"` (the default) builds a new session,
-while `"error"` raises `SessionNotFoundError` instead. `Agent.create(...)`
-takes the same `missing_session` keyword.
+unknown session id means: `"error"` (the default) raises
+`SessionNotFoundError`, while `"create"` builds a new session instead.
+`Agent.create(...)` takes the same `missing_session` keyword.
 
 ## Injecting your own persistence
 
@@ -49,7 +49,8 @@ user directory.
 seam:
 
 - `SessionContext` — session row (id, title, workspace, route, fork lineage,
-  turn count); `SessionContext.create(...)` builds a new one.
+  `user_turn_count`, renamed from `turn_count` in 0.2; the old name stays
+  as a deprecated alias); `SessionContext.create(...)` builds a new one.
 - `NewMessage` — a message to persist (role, content, tool calls, token
   counts, provider metadata, timestamps).
 - `Message` — a persisted message with its assigned id.

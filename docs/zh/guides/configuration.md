@@ -133,7 +133,7 @@ agent = Agent.create(
 
 `system_prompt`/`agent_key` 以 `None` 表示“沿用 `AgentOptions` 默认值”
 （`""` / `DEFAULT_AGENT_KEY`），因此显式空串仍可表达；`missing_session`
-默认 `"create"`，与 `AgentOptions` 完全一致，直接透传。该入口没有
+默认 `"error"`，与 `AgentOptions` 完全一致，直接透传。该入口没有
 `options=` 参数：已持有完整 `AgentOptions` 的调用方继续使用
 `Agent(config, llm, options=...)`。
 

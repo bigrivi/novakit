@@ -139,7 +139,7 @@ agent = Agent.create(
 
 `system_prompt`/`agent_key` take `None` to mean "use the `AgentOptions`
 default" (`""` / `DEFAULT_AGENT_KEY`), so an explicit empty string stays
-expressible; `missing_session` defaults to `"create"` exactly like
+expressible; `missing_session` defaults to `"error"` exactly like
 `AgentOptions`. There is no `options=` parameter: callers who already hold a
 full `AgentOptions` keep using `Agent(config, llm, options=...)`.
 

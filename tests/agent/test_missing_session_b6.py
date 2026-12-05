@@ -60,7 +60,17 @@ async def _collect(agent: Agent, text: str, **kwargs: Any) -> list[AgentEventFra
 
 @pytest.mark.asyncio
 async def test_b6_error_mode_raises_on_unknown_id() -> None:
-    # Arrange: error 模式 + 不存在的显式 id。
+    # Arrange: 默认即 error 模式 + 不存在的显式 id。
+    agent = Agent(MinimalConfig(), ScriptedProvider())
+    # Act/Assert: 抛错且消息含传入 id,未建会话。
+    with pytest.raises(SessionNotFoundError, match="does-not-exist"):
+        await _collect(agent, "hi", session_id="does-not-exist")
+    assert agent.session.get_current_session() is None
+
+
+@pytest.mark.asyncio
+async def test_b6_explicit_error_mode_raises_on_unknown_id() -> None:
+    # Arrange: 显式 error 模式 + 不存在的显式 id。
     agent = Agent(
         MinimalConfig(),
         ScriptedProvider(),
@@ -76,8 +86,12 @@ async def test_b6_error_mode_raises_on_unknown_id() -> None:
 async def test_b6_create_mode_warns_and_creates_new(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Arrange: 默认 create 模式 + 不存在的显式 id。
-    agent = Agent(MinimalConfig(), ScriptedProvider())
+    # Arrange: 显式 create 模式 + 不存在的显式 id。
+    agent = Agent(
+        MinimalConfig(),
+        ScriptedProvider(),
+        options=AgentOptions(missing_session="create"),
+    )
     # Act: 照常建新会话。
     with caplog.at_level(logging.WARNING, logger="novakit.agent.session"):
         frames = await _collect(agent, "hi", session_id="does-not-exist")

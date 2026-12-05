@@ -167,6 +167,15 @@ def test_create_ports_approval_used() -> None:
 
 
 @pytest.mark.asyncio
+async def test_create_default_missing_session_rejects_unknown_id() -> None:
+    # Arrange: 默认即 error 模式。
+    agent = Agent.create(_config(), ScriptedProvider([Turn.text("x")]))
+    # Act/Assert: 未知显式 id 在建会话前被拒。
+    with pytest.raises(SessionNotFoundError, match="does-not-exist"):
+        await agent.run("hi", session_id="does-not-exist")
+
+
+@pytest.mark.asyncio
 async def test_create_missing_session_error_rejects_unknown_id() -> None:
     # Arrange: error mode.
     agent = Agent.create(

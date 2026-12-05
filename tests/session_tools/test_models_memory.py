@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 
 import pytest
 
@@ -99,7 +100,7 @@ def test_session_and_filter_custom_values() -> None:
         summary_remaining="r",
         compacted_at=9,
         message_count=3,
-        turn_count=2,
+        user_turn_count=2,
         metadata={"k": "v"},
         project_id="proj",
         provider="prov",
@@ -222,9 +223,9 @@ async def test_rollback_edges_session_missing_and_clamp() -> None:
     first = await store.add_message(role="user", content="one")
     second = await store.add_message(role="user", content="two")
     session.message_count = 0
-    session.turn_count = 0
+    session.user_turn_count = 0
     assert await store.rollback_messages([first.id, second.id]) == 2
-    assert (session.message_count, session.turn_count) == (0, 0)
+    assert (session.message_count, session.user_turn_count) == (0, 0)
 
     third = await store.add_message(role="user", content="three")
     store._sessions.clear()
@@ -265,3 +266,26 @@ async def test_add_message_full_params_and_detached_current() -> None:
     assert await store.rollback_messages([message.id]) == 1
     assert store._sessions[session.id].message_count == 0
     assert detached.message_count == 0
+
+
+def test_user_turn_count_deprecated_alias_forwards_both_models() -> None:
+    for session in (SessionContext(id="s1"), Session(id="s1")):
+        session.user_turn_count = 2
+        with pytest.warns(DeprecationWarning, match="turn_count is deprecated"):
+            assert session.turn_count == 2
+        with pytest.warns(DeprecationWarning, match="user_turn_count"):
+            session.turn_count = 5
+        assert session.user_turn_count == 5
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            session.turn_count += 1
+        assert len(caught) == 2
+        assert all(item.category is DeprecationWarning for item in caught)
+        assert session.user_turn_count == 6
+
+
+def test_turn_count_kwarg_no_longer_constructible() -> None:
+    with pytest.raises(TypeError):
+        SessionContext(id="s1", turn_count=1)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        Session(id="s1", turn_count=1)  # type: ignore[call-arg]

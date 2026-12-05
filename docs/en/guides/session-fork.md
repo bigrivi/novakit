@@ -38,8 +38,8 @@ The result describes the copy: `session_id`, `title`, message count,
   fields, and timestamps, so tool-call/result pairs stay intact.
 - **Metadata and route copied** — the fork inherits workspace, project,
   provider, model, and reasoning effort via `set_session_route`, records
-  `forked_from` / `fork_point_message_id`, and sets `turn_count` from the
-  copied user messages.
+  `forked_from` / `fork_point_message_id`, and sets `user_turn_count` from
+  the copied user messages (`turn_count` stays as a deprecated alias).
 
 ## API reference
 

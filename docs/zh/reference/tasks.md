@@ -42,8 +42,8 @@
 grace_seconds=2.0)` 在 `cwd` 下执行显式的 argv，把合并输出流式写入
 `TaskExecutionContext`，并返回 `TaskExecutionResult`
 （`success`、`result`、`exit_code`、`error`）。没有 `env_policy` 时，
-仅当 `environment` 为 `None` 才继承父进程环境；有 `env_policy` 时子进程
-环境从 `EnvPolicy.build()` 起步，`environment` 条目叠加覆盖。
-`EnvPolicy(inherit=False)`（或 `allow` 白名单）可防止 API key 等秘密
-落入子进程。取消时先经 `terminate_process_tree` 发送 SIGTERM 并给
+子进程环境从默认 `EnvPolicy().build()` 起步（最小 `PATH` 基线，
+而非完整父进程环境）；有 `env_policy` 时从 `EnvPolicy.build()` 起步，
+两种情况下 `environment` 条目都叠加覆盖。命令需要更多父进程环境时，
+用 `EnvPolicy(inherit=True)`（或 `allow` 白名单）恢复。取消时先经 `terminate_process_tree` 发送 SIGTERM 并给
 `grace_seconds` 自行退出，仍存活的进程再由 `kill_process_tree` 强杀。

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+import warnings
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -35,14 +36,13 @@ class SessionContext:
     summary_accomplished: str | None = None
     summary_remaining: str | None = None
     compacted_at: int | None = None
-    # NOTE (B7): InMemorySession and mainstream host implementations count
-    # both fields per persisted message (so they stay equal) and decrement
-    # both by the deleted-message count on rollback; fork.py instead derives
-    # turn_count from the number of user-role messages, so the two disagree
-    # after a fork. Known inconsistency, pending the §6 decision: do not
-    # "fix" one side here.
+    # user_turn_count counts user-role messages only: one increment per
+    # user turn, while message_count counts every persisted message.
+    # rollback decrements message_count by the deleted-message total and
+    # user_turn_count by the deleted user-role messages. fork.py derives
+    # user_turn_count the same way (user-role messages in the copied prefix).
     message_count: int = 0
-    turn_count: int = 0
+    user_turn_count: int = 0
 
     @classmethod
     def create(cls, agent_key: str = DEFAULT_AGENT_KEY) -> SessionContext:
@@ -54,6 +54,30 @@ class SessionContext:
             created_at=now,
             updated_at=now,
         )
+
+    @property
+    def turn_count(self) -> int:
+        """Deprecated alias of `user_turn_count` (since 0.2).
+
+        Retained for one minor release cycle; removal before 0.3 will be
+        announced again. Use `user_turn_count` instead.
+        """
+        warnings.warn(
+            "SessionContext.turn_count is deprecated; use user_turn_count",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.user_turn_count
+
+    @turn_count.setter
+    def turn_count(self, value: int) -> None:
+        """Deprecated alias setter forwarding to `user_turn_count`."""
+        warnings.warn(
+            "SessionContext.turn_count is deprecated; use user_turn_count",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self.user_turn_count = value
 
 
 @dataclass
@@ -142,7 +166,7 @@ class Session:
     updated_at: int = field(default_factory=lambda: int(time.time() * 1000))
     compacted_at: int | None = None
     message_count: int = 0
-    turn_count: int = 0
+    user_turn_count: int = 0
     metadata: dict | None = None
     project_id: str | None = None
     # The route this session is being run with. Written on every turn and on
@@ -152,6 +176,30 @@ class Session:
     provider: str | None = None
     model: str | None = None
     reasoning_effort: str | None = None
+
+    @property
+    def turn_count(self) -> int:
+        """Deprecated alias of `user_turn_count` (since 0.2).
+
+        Retained for one minor release cycle; removal before 0.3 will be
+        announced again. Use `user_turn_count` instead.
+        """
+        warnings.warn(
+            "Session.turn_count is deprecated; use user_turn_count",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.user_turn_count
+
+    @turn_count.setter
+    def turn_count(self, value: int) -> None:
+        """Deprecated alias setter forwarding to `user_turn_count`."""
+        warnings.warn(
+            "Session.turn_count is deprecated; use user_turn_count",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self.user_turn_count = value
 
 
 @dataclass

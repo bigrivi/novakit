@@ -163,7 +163,9 @@ handler propagates without resolving.
 
 Every tool call announced to the caller receives a terminal result, error,
 rejection, or cancellation result — guaranteed inside `ToolInvoker`. Loop
-guardrails default to the historical host read-tool names for compatibility.
+guardrails classify no tool as read-only by default:
+`ToolGuardrails().read_tools` is empty, so repeated identical calls still
+halt via `max_same_call`.
 Pass your own set explicitly; a convenient source is the registry's
 `Tool.read_only` flags:
 
@@ -173,8 +175,9 @@ from novakit.agent import ToolGuardrails
 guardrails = ToolGuardrails(read_tools=frozenset({"read", "search"}))
 ```
 
-The default set is frozen in `0.x`; changing it is a behavior change, not a
-patch fix.
+The empty default is a `0.2` behavior change (previously a frozen
+historical host set); undeclared tools also default to `read_only=False`,
+so mark read tools explicitly.
 
 ## Nested tool calls (host bridge)
 

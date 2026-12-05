@@ -37,7 +37,7 @@ print(result["session_id"], result["messages"])
   因此工具调用/结果对保持完整。
 - **元数据与路由复制**——分叉通过 `set_session_route` 继承工作区、项目、
   提供商、模型和推理强度，记录 `forked_from` / `fork_point_message_id`，
-  并从复制的用户消息设置 `turn_count`。
+  并从复制的用户消息设置 `user_turn_count`（`turn_count` 保留为弃用别名）。
 
 ## API 参考
 

@@ -74,23 +74,24 @@ print(await registry.call(public_names[0], text="hello"))
 
 ## 限制服务器的环境变量
 
-stdio 服务器默认继承全部父进程环境变量，可能泄露 API 密钥等机密。
-用白名单限制其可见范围：
+stdio 服务器默认只看到最小 `PATH` 基线加显式 `env` 条目；
+除非明确要求，否则绝不继承完整父进程环境变量
+（完整环境可能泄露 API 密钥等机密）。用白名单限制其可见范围：
 
 ```python
 transport = create_transport(
     {
         "command": "my-mcp-server",
-        "inherit_env": False,
+        "inherit_env": True,
         "env_allow": ["PATH", "HOME"],
         "env": {"MY_SERVER_MODE": "safe"},
     }
 )
 ```
 
-- `inherit_env`（默认 `True`）控制是否继承；`env_allow` 只保留名单中的变量。
-  出现任一键即构建 `EnvPolicy`；两个键都不出现时，子进程与旧行为完全一致
- （`{**os.environ, **env}`）。
+- `inherit_env`（默认 `False`）控制是否完整继承；`env_allow` 只保留名单中的变量。
+  出现任一键即构建 `EnvPolicy`；两个键都不出现时，
+  子进程使用默认 `EnvPolicy().build()`（父进程有 `PATH` 时带上）再加 `env`。
 - 显式 `env` 条目始终优先于策略覆盖。
 - 宿主自启动命令需要同样保护时，可通过 `novakit.tasks.EnvPolicy`
   对 `run_process` 使用同一策略。

@@ -150,7 +150,7 @@ def test_guardrail_failure_halt_and_reset() -> None:
 
 def test_guardrail_write_resets_no_write_window() -> None:
     # Arrange: 读窗口为 1。
-    guardrails = ToolGuardrails(max_no_write_reads=1)
+    guardrails = ToolGuardrails(max_no_write_reads=1, read_tools=frozenset({"read"}))
     # Act: 写操作后读计数清零。
     assert guardrails.observe("read", {"p": "a"}, True) is GuardrailAction.ALLOW
     assert guardrails.observe("write", {"p": "a"}, True) is GuardrailAction.ALLOW

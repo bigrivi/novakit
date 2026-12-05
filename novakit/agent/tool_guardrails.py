@@ -29,29 +29,15 @@ class GuardrailObservation:
 class ToolGuardrails:
     """Detect repeated calls, repeated failures and read-only tool loops.
 
-    The default ``read_tools`` set keeps historical host tool names for
-    compatibility and is frozen in 0.x; hosts should pass ``read_tools``
-    explicitly, for example derived from ``Tool.read_only``.
+    No tool is classified as read-only unless the host says so: pass
+    ``read_tools`` explicitly, for example derived from ``Tool.read_only``.
+    Repeated identical calls still halt via ``max_same_call`` regardless.
     """
 
     max_same_call: int = 5
     max_same_failure: int = 3
     max_no_write_reads: int = 10
-    read_tools: frozenset[str] = field(
-        default_factory=lambda: frozenset(
-            {
-                "read",
-                "grep",
-                "glob",
-                "web_search",
-                "web_fetch",
-                "list_skills",
-                "search_memory",
-                "list_memories",
-                "get_state",
-            }
-        )
-    )
+    read_tools: frozenset[str] = field(default_factory=frozenset)
 
     _calls: deque[GuardrailObservation] = field(default_factory=deque)
     _consecutive_failures: dict[str, int] = field(default_factory=dict)

@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
@@ -44,10 +43,10 @@ class McpTransport(ABC):
 class StdioTransport(McpTransport):
     """Spawn an MCP server as a child process and talk JSON-RPC over stdio.
 
-    By default the child inherits the whole parent environment, which can
-    hand the server secrets such as API keys. Pass an ``env_policy`` with
-    ``inherit=False`` or an ``allow`` whitelist when the server does not
-    need the full environment.
+    By default the child sees only a minimal ``PATH`` baseline plus the
+    explicit ``env`` dict, not the whole parent environment (which can carry
+    secrets such as API keys). Pass an ``env_policy`` with ``inherit=True``
+    or an ``allow`` whitelist when the server needs more.
     """
 
     def __init__(
@@ -92,10 +91,10 @@ class StdioTransport(McpTransport):
 
     async def connect(self) -> None:
         if self._env_policy is None:
-            merged_env = {**os.environ, **self._env}
+            merged_env = EnvPolicy().build()
         else:
             merged_env = self._env_policy.build()
-            merged_env.update(self._env)
+        merged_env.update(self._env)
         self._eof = False
         self._process = await asyncio.create_subprocess_exec(
             self._command,
@@ -287,18 +286,19 @@ def create_transport(config: dict) -> McpTransport:
     """Build a transport from a server config mapping.
 
     The stdio branch accepts ``command`` plus optional ``args``, ``env``,
-    ``timeout``, ``inherit_env`` (bool, default True), and ``env_allow``
+    ``timeout``, ``inherit_env`` (bool, default False), and ``env_allow``
     (list of variable names). When either ``inherit_env`` or ``env_allow``
     appears, an :class:`EnvPolicy` filters the inherited environment while
-    the explicit ``env`` dict still overrides on top; otherwise the child
-    inherits the whole parent environment plus ``env``.
+    the explicit ``env`` dict still overrides on top; without either key the
+    transport default applies (minimal ``PATH`` baseline plus ``env``),
+    matching the ``EnvPolicy`` default.
     """
     if "command" in config:
         env_policy: EnvPolicy | None = None
         if "inherit_env" in config or "env_allow" in config:
             allow = config.get("env_allow")
             env_policy = EnvPolicy(
-                inherit=config.get("inherit_env", True),
+                inherit=config.get("inherit_env", False),
                 allow=None if allow is None else frozenset(allow),
             )
         return StdioTransport(

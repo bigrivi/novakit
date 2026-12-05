@@ -80,7 +80,7 @@ async def fork_session(
     forked.project_id = source.get("project_id")
     forked.forked_from = session_id
     forked.fork_point_message_id = fork_point
-    forked.turn_count = sum(1 for message in copied if message.role == "user")
+    forked.user_turn_count = sum(1 for message in copied if message.role == "user")
     await store.save_session(forked)
     await store.set_session_route(
         forked.id,

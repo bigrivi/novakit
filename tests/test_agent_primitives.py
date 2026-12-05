@@ -28,8 +28,12 @@ def test_guardrails_halt_repeated_identical_calls() -> None:
     )
 
 
-def test_guardrails_default_read_tools_are_frozen_for_compatibility() -> None:
-    assert ToolGuardrails().read_tools == frozenset(
+def test_guardrails_default_read_tools_is_empty() -> None:
+    assert ToolGuardrails().read_tools == frozenset()
+
+
+def test_guardrails_explicit_read_tools_preserves_legacy_names() -> None:
+    legacy = frozenset(
         {
             "read",
             "grep",
@@ -42,6 +46,7 @@ def test_guardrails_default_read_tools_are_frozen_for_compatibility() -> None:
             "get_state",
         }
     )
+    assert ToolGuardrails(read_tools=legacy).read_tools == legacy
 
 
 def test_guardrails_allow_custom_read_tool_names() -> None:
@@ -55,7 +60,7 @@ def test_guardrails_allow_custom_read_tool_names() -> None:
 
 
 def test_guardrails_warn_after_too_many_reads_and_reset() -> None:
-    guardrails = ToolGuardrails(max_no_write_reads=2)
+    guardrails = ToolGuardrails(max_no_write_reads=2, read_tools=frozenset({"read"}))
 
     assert guardrails.observe("read", {"path": "a"}, True) is GuardrailAction.ALLOW
     assert guardrails.observe("read", {"path": "b"}, True) is GuardrailAction.ALLOW

@@ -77,23 +77,25 @@ print(await registry.call(public_names[0], text="hello"))
 
 ## Limiting the server's environment
 
-A stdio server inherits the whole parent environment by default, which can
-leak secrets such as API keys. Whitelist what it may see:
+A stdio server sees only a minimal `PATH` baseline plus explicit `env`
+entries by default; the full parent environment (which can leak secrets such
+as API keys) is never inherited unless asked. Whitelist what it may see:
 
 ```python
 transport = create_transport(
     {
         "command": "my-mcp-server",
-        "inherit_env": False,
+        "inherit_env": True,
         "env_allow": ["PATH", "HOME"],
         "env": {"MY_SERVER_MODE": "safe"},
     }
 )
 ```
 
-- `inherit_env` (default `True`) toggles inheritance; `env_allow` keeps only
-  the named variables. Either key builds an `EnvPolicy`; without both, the
-  child gets `{**os.environ, **env}` exactly as before.
+- `inherit_env` (default `False`) toggles full inheritance; `env_allow`
+  keeps only the named variables. Either key builds an `EnvPolicy`; without
+  both, the child gets the default `EnvPolicy().build()` (a `PATH` baseline
+  when the parent has one) plus `env`.
 - Explicit `env` entries always win over the policy.
 - The same `EnvPolicy` is available to `run_process` via
   `novakit.tasks.EnvPolicy` when host-spawned commands need the same guard.

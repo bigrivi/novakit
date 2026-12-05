@@ -89,7 +89,7 @@ class AgentSessionContext:
     compaction: CompactorState | None
     agent_key: str
     storage: SessionRouteStorage | None = None
-    missing_session: Literal["create", "error"] = "create"
+    missing_session: Literal["create", "error"] = "error"
 
 
 class AgentSession:

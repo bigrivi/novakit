@@ -22,17 +22,19 @@ class EnvPolicy:
     Args:
         inherit: Whether to start from the parent environment at all.
         allow: Whitelist of variable names kept from the parent. None means
-            no filtering (with *inherit*, the whole parent environment).
+            no filtering (with *inherit*, the whole parent environment;
+            without *inherit*, a minimal ``PATH`` baseline when the parent
+            has one, so child command lookup and tool startup keep working).
         extra: Entries always added last, overriding anything inherited.
 
     The four combinations behave as:
         inherit=True, allow=None → full parent environment + extra.
         inherit=True, allow={...} → only those parent entries + extra.
-        inherit=False, allow=None → only extra.
+        inherit=False, allow=None → PATH baseline (when present) + extra.
         inherit=False, allow={...} → only those parent entries + extra.
     """
 
-    inherit: bool = True
+    inherit: bool = False
     allow: frozenset[str] | None = None
     extra: Mapping[str, str] = field(default_factory=dict)
 
@@ -47,7 +49,10 @@ class EnvPolicy:
         """
         source = os.environ if environ is None else environ
         if self.allow is None:
-            base = dict(source) if self.inherit else {}
+            if self.inherit:
+                base = dict(source)
+            else:
+                base = {"PATH": source["PATH"]} if "PATH" in source else {}
         else:
             base = {key: source[key] for key in self.allow if key in source}
         base.update(self.extra)
@@ -122,34 +127,32 @@ async def run_process(
     :func:`kill_process_tree` and waited on for one more second. Total extra
     wait after cancellation is therefore bounded by ``grace_seconds + 1``.
 
-    Environment resolution: without *env_policy* the parent environment is
-    inherited only when *environment* is None (``env=None`` to the child),
-    otherwise *environment* is used as-is. With *env_policy*, the child
+    Environment resolution: without *env_policy* the child environment
+    starts from the default ``EnvPolicy().build()`` (a minimal ``PATH``
+    baseline, not the full parent environment) and *environment* entries
+    (when given) override it on top. With *env_policy*, the child
     environment starts from ``env_policy.build()`` and *environment* entries
     (when given) override it on top.
 
-    The default inherits the whole parent environment, which can hand child
-    processes secrets such as API keys; pass ``EnvPolicy(inherit=False)`` or
-    an ``allow`` whitelist when the command does not need them.
+    The default exposes only the ``PATH`` baseline, which keeps child
+    command lookup working without handing child processes secrets such as
+    API keys; pass ``EnvPolicy(inherit=True)`` or an ``allow`` whitelist
+    when the command needs more of the parent environment.
 
     Args:
         command: Argument vector to execute.
         cwd: Explicit working directory for the child process.
         context: Task output and progress sink.
-        environment: Optional child environment; None inherits the parent.
+        environment: Optional child environment overriding the policy result.
         env_policy: Optional policy filtering the inherited environment.
         grace_seconds: Seconds to wait for a SIGTERM'd tree before SIGKILL.
 
     Returns:
         The process exit result.
     """
-    effective_env: dict[str, str] | None
-    if env_policy is not None:
-        effective_env = env_policy.build()
-        if environment is not None:
-            effective_env.update(environment)
-    else:
-        effective_env = environment
+    effective_env: dict[str, str] = (env_policy or EnvPolicy()).build()
+    if environment is not None:
+        effective_env.update(environment)
     if sys.platform == "win32":
         process = await asyncio.create_subprocess_exec(
             *command,

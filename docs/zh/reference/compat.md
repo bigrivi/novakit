@@ -101,14 +101,14 @@ SessionRouteStorage | None = None`）。
 
 位置：`novakit/agent/tool_guardrails.py`。
 
-默认集合（`read`、`grep`、`glob`、`web_search`、`web_fetch`、
-`list_skills`、`search_memory`、`list_memories`、`get_state`）
-保留历史宿主工具名，在 0.x 冻结；宿主应显式传入
-`read_tools`（例如从 `Tool.read_only` 派生）。
+0.2 起默认值为空集（`ToolGuardrails().read_tools ==
+frozenset()`）：没有任何工具被自动归为只读，宿主必须显式传入
+`read_tools`（例如从 `Tool.read_only` 派生）。相同重复调用仍经
+`max_same_call` 熔断，不受影响。
 
-保留原因：修改默认值会悄悄改变现有宿主的循环 WARN 行为。
-
-0.2 计划：保留观察。仅在 major 版本中附迁移说明重审默认值。
+变更原因（0.2，已批准）：历史宿主名默认集会悄悄塑造未主动选择的宿主的
+循环 WARN 行为；空集默认 fail-closed，且与未声明工具
+`Tool.read_only=False` 的默认值一致。
 
 ## `InMemorySession.update_message_content`——“like Nova”注释
 
@@ -136,6 +136,22 @@ docstring：“Shared by the shell and code_run tools……”）。
 
 0.2 计划：迁移措辞。改为“供宿主前台命令工具共享……”一类
 不点名 Nova 工具的表述；行为冻结。
+
+## `SessionContext.turn_count` / `Session.turn_count` 改名
+
+位置：`novakit/session/models.py`。
+
+已改名为 `user_turn_count`（计数语义不变：只计用户角色消息）。
+旧 `turn_count` 属性在两个类上保留为弃用别名（getter 与 setter 各发
+一次 `DeprecationWarning`；`obj.turn_count += 1` 仍可计数），保留一个
+次版本周期；但用 `turn_count=...` 关键字构造现在抛出 `TypeError`。
+novakit 内没有 `from_dict` / `to_dict` 映射，因此无需做存储键转换。
+
+保留原因（别名）：宿主直接从会话对象读取该计数器；别名让宿主在
+迁移期间继续工作。
+
+0.2 计划：迁移。新代码使用 `user_turn_count`；别名移除前会在 0.3
+之前再次通告。
 
 ## `PromptEnvironment` 与技能列表格式化
 

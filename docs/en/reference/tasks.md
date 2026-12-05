@@ -41,11 +41,12 @@ drives it with a `TaskExecutionContext` and records a `TaskExecutionResult`.
 `run_process(command, *, cwd, context, environment=None, env_policy=None,
 grace_seconds=2.0)` executes an explicit argv in `cwd`, streams merged
 output into the `TaskExecutionContext`, and returns a `TaskExecutionResult`
-(`success`, `result`, `exit_code`, `error`). Without `env_policy` the parent
-environment is inherited only when `environment` is `None`; with `env_policy`
-the child environment starts from `EnvPolicy.build()` and `environment`
-entries override on top. `EnvPolicy(inherit=False)` (or an `allow` whitelist)
-keeps secrets such as API keys out of the child. On cancellation the tree
+(`success`, `result`, `exit_code`, `error`). Without `env_policy` the child
+environment starts from the default `EnvPolicy().build()` (a minimal `PATH`
+baseline, not the full parent environment); with `env_policy` it starts from
+`EnvPolicy.build()` and `environment` entries override on top either way.
+`EnvPolicy(inherit=True)` (or an `allow` whitelist) restores more of the
+parent environment when the command needs it. On cancellation the tree
 first gets SIGTERM via `terminate_process_tree` plus `grace_seconds` to exit
 on its own, then still-alive processes are force-killed with
 `kill_process_tree`.
