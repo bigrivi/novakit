@@ -713,7 +713,7 @@ def test_b13_list_uses_zero_tiebreak_on_stat_error(
         entries=[{"path": str(target), "existed": True, "content": "old"}],
     )
     store = CheckpointStore(root)
-    monkeypatch.setattr(Path, "stat", lambda self: _StatWithFailingTime())
+    monkeypatch.setattr(Path, "stat", lambda self, **_kwargs: _StatWithFailingTime())
 
     summaries = store.list_checkpoints("s1")
 

@@ -6,7 +6,13 @@ All notable changes to `novakit` are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-06
+## [0.2.1] - 2026-12-06
+
+- Release-pipeline fix only (no library code changes): the TestPyPI
+  verification step now installs with `--index-strategy unsafe-best-match`
+  so uv can select the new version from TestPyPI even though an older
+  release exists on PyPI. The 0.2.0 tag was withdrawn before reaching
+  PyPI because verification could not resolve it across indexes.
 
 ### Added
 
