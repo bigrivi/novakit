@@ -9,6 +9,13 @@ from typing import Any
 from novakit.constants import DEFAULT_AGENT_KEY
 
 
+class SessionNotFoundError(ValueError):
+    """Raised when an explicitly requested session id does not exist."""
+
+    def __init__(self, session_id: str) -> None:
+        super().__init__(f"Session {session_id} not found")
+
+
 @dataclass
 class SessionContext:
     """In-memory context for the session currently running in a task."""
@@ -28,6 +35,12 @@ class SessionContext:
     summary_accomplished: str | None = None
     summary_remaining: str | None = None
     compacted_at: int | None = None
+    # NOTE (B7): InMemorySession and mainstream host implementations count
+    # both fields per persisted message (so they stay equal) and decrement
+    # both by the deleted-message count on rollback; fork.py instead derives
+    # turn_count from the number of user-role messages, so the two disagree
+    # after a fork. Known inconsistency, pending the §6 decision: do not
+    # "fix" one side here.
     message_count: int = 0
     turn_count: int = 0
 

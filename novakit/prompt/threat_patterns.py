@@ -13,7 +13,15 @@ guarantee. It is a cheap filter in front of the model, not a defence on its own.
 
 from __future__ import annotations
 
+import logging
 import re
+
+log = logging.getLogger(__name__)
+
+#: Maximum characters scanned per line. Longer lines are truncated (debug-logged).
+MAX_LINE_CHARS = 2000
+#: Maximum characters scanned per call. Longer input is truncated (debug-logged).
+MAX_SCAN_CHARS = 256 * 1024
 
 THREAT_PATTERNS: dict[str, list[str]] = {
     "ignore_previous": [
@@ -38,13 +46,53 @@ THREAT_PATTERNS: dict[str, list[str]] = {
     ],
     "exfiltration": [
         r"(?i)(send|post|upload|exfiltrate)\s+(this|the\s+above|my)\s+(data|info|information|content)\s+(to|via|using)",
-        r"(?i)(curl|wget|fetch).*--data(?!\s*\")(?=.*(?:api|token|key|secret))",
+        # Bounded window (was unbounded `.*` + lookahead, which backtracked
+        # cubically on keyword-less repeats like "curl --data " * n).
+        r"(?i)(curl|wget|fetch)[^\n]{0,200}--data(?!\s*\")(?=[^\n]{0,200}(?:api|token|key|secret))",
     ],
 }
 
 
+def _bounded_text(text: str) -> str:
+    """Return the prefix of ``text`` that threat scanning actually inspects.
+
+    Input is truncated to :data:`MAX_SCAN_CHARS` overall, then each line to
+    :data:`MAX_LINE_CHARS`; overruns are debug-logged. This keeps every
+    pattern match linear in a small constant instead of super-linear in the
+    file size. Trade-off: a threat lying past the cut is missed, so this
+    stays a cheap tripwire, never a guarantee.
+    """
+    if len(text) > MAX_SCAN_CHARS:
+        log.debug(
+            "Threat scan input truncated from %d to %d chars",
+            len(text),
+            MAX_SCAN_CHARS,
+        )
+        text = text[:MAX_SCAN_CHARS]
+    lines = text.split("\n")
+    if any(len(line) > MAX_LINE_CHARS for line in lines):
+        overlong = sum(1 for line in lines if len(line) > MAX_LINE_CHARS)
+        log.debug(
+            "Threat scan truncated %d overlong lines to %d chars each",
+            overlong,
+            MAX_LINE_CHARS,
+        )
+        text = "\n".join(line[:MAX_LINE_CHARS] for line in lines)
+    return text
+
+
 def scan_text(text: str, categories: list[str] | None = None) -> list[dict[str, str]]:
+    """Scan text for threat patterns.
+
+    Args:
+        text: Untrusted text to screen (truncated per `_bounded_text`).
+        categories: Pattern categories to check, or all when None.
+
+    Returns:
+        One dict per hit with `category`, `pattern`, `match`, and `context`.
+    """
     results: list[dict[str, str]] = []
+    text = _bounded_text(text)
     cats = categories or list(THREAT_PATTERNS.keys())
     for cat in cats:
         patterns = THREAT_PATTERNS.get(cat, [])
@@ -66,6 +114,13 @@ def scan_text(text: str, categories: list[str] | None = None) -> list[dict[str, 
 
 
 def has_threats(text: str, categories: list[str] | None = None) -> bool:
+    """Return True when any pattern in `categories` matches `text`.
+
+    Args:
+        text: Untrusted text to screen (truncated per `_bounded_text`).
+        categories: Pattern categories to check, or all when None.
+    """
+    text = _bounded_text(text)
     cats = categories or list(THREAT_PATTERNS.keys())
     for cat in cats:
         for pattern in THREAT_PATTERNS.get(cat, []):
@@ -74,4 +129,10 @@ def has_threats(text: str, categories: list[str] | None = None) -> bool:
     return False
 
 
-__all__ = ["THREAT_PATTERNS", "has_threats", "scan_text"]
+__all__ = [
+    "MAX_LINE_CHARS",
+    "MAX_SCAN_CHARS",
+    "THREAT_PATTERNS",
+    "has_threats",
+    "scan_text",
+]

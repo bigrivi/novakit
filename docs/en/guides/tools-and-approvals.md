@@ -32,6 +32,56 @@ stays callable via `get()`/`call()` and survives `ToolRegistry(source=...)`
 copies, but `get_schema()` hides it from the model. `codemode` is model
 visibility, not execution authorization.
 
+## Authoring tools
+
+Omit `parameters=` and the `@tool` decorator infers the model-facing schema
+from type annotations plus the Google-style `Args:` descriptions:
+
+| Annotation | Schema |
+| --- | --- |
+| `str` / `int` / `float` / `bool` | `string` / `integer` / `number` / `boolean` |
+| `list[T]` | `array` with inferred `items` |
+| `dict[str, T]` | `object` with inferred `additionalProperties` |
+| `X \| None` / `Optional[X]` | inferred schema, nullable |
+| `Literal[...]` / `Enum` | `enum` of values |
+| `Annotated[T, "note"]` | inferred schema plus `description` |
+
+- Parameters with defaults are optional; the rest are `required`.
+- Unannotated parameters are leniently exposed as `{"type": "string"}`.
+- `turn_context` and `session_id` are never part of the schema: the runtime
+  fills them by parameter name (`session_id` keeps its parameter name, just
+  like `turn_context`).
+- Explicit `parameters=` always wins, and `register_direct` never infers.
+- Unsupported annotations, or annotations that cannot be resolved when
+  `from __future__ import annotations` is in effect, raise
+  `ToolDefinitionError` (exported from `novakit.tools`) at decoration time,
+  so a bad definition fails fast instead of leaking to the model.
+
+`ToolInvoker.execute` validates before the function ever runs:
+
+- Missing required arguments fail with
+  `content="Missing required argument(s): <names>"` instead of `TypeError`.
+- Unknown model-supplied arguments are ignored for functions without
+  `**kwargs` (kept when `**kwargs` is present) instead of raising `TypeError`.
+
+Bound execution time and approvals at registration:
+
+```python
+@tool(description="Sleep, then answer.", timeout=0.05)
+async def slow() -> str: ...
+
+
+@tool(description="Deploy the demo app.", requires_approval=True)
+def deploy(env: str = "prod") -> str: ...
+```
+
+- `timeout=` fails the call with `content="Tool timed out after {timeout}s"`;
+  cancellation still propagates and terminal pairing is preserved.
+- `requires_approval=True` (also on `register_direct`) binds the generic
+  `ApprovalRequiredBehavior` at registration, unless an explicit
+  `set_behavior` says otherwise (explicit always wins). Without an approval
+  manager the call is refused through the existing no-manager path.
+
 ## ToolBehavior
 
 Bind cross-cutting logic per tool with `set_behavior`:
@@ -57,6 +107,7 @@ it explicitly:
 ```python
 from novakit.events import AgentEvent
 
+
 async def on_event(event, payload):
     if event is AgentEvent.APPROVAL_REQUIRED:
         agent.resolve_approval(payload["request_id"], True)
@@ -79,6 +130,34 @@ options = AgentOptions(ports=AgentPorts(approval=my_approval_manager))
 
 `ApprovalManager` and `InMemoryApprovalManager` live in
 `novakit/tools/approval.py`; `AgentPorts` in `novakit/agent/ports.py`.
+
+### Programmatic approval handler
+
+For non-interactive hosts, pass `approval_handler` in `AgentOptions` instead
+of answering `APPROVAL_REQUIRED` on the stream:
+
+```python
+from novakit import AgentOptions
+from novakit.agent import ApprovalRequest
+
+
+async def approve(request: ApprovalRequest) -> bool:
+    return request.tool_name != "shell"
+
+
+options = AgentOptions(approval_handler=approve)
+```
+
+The handler runs as a background task after the `APPROVAL_REQUIRED` bus
+emit, which still carries the original dict payload unchanged — so it
+coexists with UI subscribers. `ApprovalRequest` carries `id`, `tool_call_id`
+(`toolCallId`), `tool_name` (`toolName`), `command` (default `""`), and the
+original payload in `data` (`to_dict()` returns a copy;
+`from_dict()` raises `ValueError` on a missing or empty `id`). The verdict
+resolves the pending request: a handler racing a manual `resolve_approval`
+settles first-wins (the manager discards answered requests, so the loser is
+a no-op), a handler error denies the request (fail-closed), and a cancelled
+handler propagates without resolving.
 
 ## Terminal pairing and guardrails
 
@@ -117,7 +196,10 @@ inline to stream-only consumers, with the bus emit kept exactly-once
 
 ::: novakit.tools.ToolRegistry
 ::: novakit.tools.tool
+::: novakit.tools.ToolDefinitionError
 ::: novakit.tools.ToolBehavior
 ::: novakit.tools.DefaultToolBehavior
+::: novakit.tools.ApprovalRequiredBehavior
 ::: novakit.tools.ApprovalManager
+::: novakit.tools.ApprovalRequest
 ::: novakit.tools.InMemoryApprovalManager

@@ -1,6 +1,7 @@
 """Optional portable MCP client, transports, and tool naming."""
 
-from novakit.mcp.client import McpClient
+from novakit.mcp.bridge import register_mcp_tools
+from novakit.mcp.client import McpClient, ToolCallResult
 from novakit.mcp.naming import (
     MAX_TOOL_NAME_LENGTH,
     MCP_TOOL_PREFIX,
@@ -26,8 +27,10 @@ __all__ = [
     "McpNamingError",
     "McpTransport",
     "StdioTransport",
+    "ToolCallResult",
     "allocate",
     "create_transport",
     "qualify",
+    "register_mcp_tools",
     "sanitize",
 ]

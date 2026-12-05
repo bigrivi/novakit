@@ -9,8 +9,10 @@ object is what lets the turn loop stay a loop.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from enum import Enum
 from typing import Any
@@ -25,6 +27,11 @@ from novakit.tools.behavior import TurnContext
 from novakit.tools.registry import Tool, ToolRegistry
 
 log = logging.getLogger(__name__)
+
+# Upper bound for payload excerpts in logs. Tool arguments and results may
+# carry secrets or user text, so they are only ever logged at DEBUG and
+# truncated; INFO keeps the tool name, elapsed time, and success flag.
+_PREVIEW_CHARS = 200
 
 CANCELLED_TOOL_CONTENT = "Tool call cancelled by user."
 
@@ -159,6 +166,11 @@ class ToolInvoker:
                     approval_request_id,
                     str(precheck.approval_request.get("command", ""))[:200],
                 )
+                # Fan out to the bus (and, on an Agent, to its approval
+                # handler) the same dict the stream carries. Nested runs
+                # pass a no-op emitter, so a nested approval still emits
+                # exactly once via forwarding.
+                await self._emit_approval(precheck.approval_request)
                 yield AgentEvent.APPROVAL_REQUIRED, precheck.approval_request
                 if self._approval is None:
                     rejected = True
@@ -551,7 +563,9 @@ class ToolInvoker:
         try:
             return tool_task.result()
         except Exception as error:
-            return ToolResult(success=False, content=f"Tool error: {error}")
+            return ToolResult(
+                success=False, content=f"Tool error: {error}", error=str(error)
+            )
 
     async def execute(
         self,
@@ -570,47 +584,121 @@ class ToolInvoker:
             The tool result, never raising for tool-level failures.
         """
         tool_name = _name_of(tool_call)
-        log.info(f"Executing tool: {tool_name}")
+        log.info("Executing tool: %s", tool_name)
         registered_tool = self._registry.get(tool_call.name)
         if not registered_tool:
-            log.warning(f"Tool not found: {tool_call.name}")
+            log.warning("Tool not found: %s", tool_call.name)
             return ToolResult(success=False, content=f"Unknown tool: {tool_call.name}")
+        required = registered_tool.params_schema.get("required", []) or []
+        missing = [name for name in required if name not in arguments]
+        if missing:
+            message = f"Missing required argument(s): {', '.join(missing)}"
+            log.warning("Tool %s missing arguments: %s", tool_name, message)
+            self._guardrails.observe(tool_name, arguments, False)
+            return ToolResult(success=False, content=message, error=message)
         try:
-            log.info(f"Tool {tool_name} arguments: {arguments}")
+            log.debug(
+                "Tool %s arguments: %s", tool_name, _truncate(arguments, _PREVIEW_CHARS)
+            )
             self._inject_implicit_arguments(
                 registered_tool, arguments, _id_of(tool_call)
             )
-            result = await registered_tool.func(**arguments)
+            self._drop_unknown_arguments(registered_tool, arguments)
+            started = time.monotonic()
+
+            async def _call() -> object:
+                func = registered_tool.func
+                if inspect.iscoroutinefunction(func):
+                    return await func(**arguments)
+                raw = await asyncio.to_thread(func, **arguments)
+                if inspect.isawaitable(raw):
+                    return await raw
+                return raw
+
+            timeout = registered_tool.timeout_seconds
+            try:
+                if timeout is not None:
+                    raw_result = await asyncio.wait_for(_call(), timeout)
+                else:
+                    raw_result = await _call()
+            except TimeoutError:
+                message = f"Tool timed out after {timeout}s"
+                log.warning("Tool %s timed out after %ss", tool_name, timeout)
+                self._guardrails.observe(tool_name, arguments, False)
+                return ToolResult(success=False, content=message, error=message)
+            result = _normalize_tool_result(raw_result)
+            elapsed = time.monotonic() - started
+            log.debug(
+                "Tool %s result: %s",
+                tool_name,
+                _truncate(result.content if result.content else "empty"),
+            )
             log.info(
-                f"Tool {tool_name} result: {result.content[:100] if result.content else 'empty'}..."
+                "Tool %s finished success=%s elapsed=%.3fs",
+                tool_name,
+                result.success,
+                elapsed,
             )
             if (
                 self._guardrails.observe(tool_name, arguments, result.success)
                 == GuardrailAction.HALT
             ):
                 log.warning(
-                    "Guardrails halted tool loop after %s with %s", tool_name, arguments
+                    "Guardrails halted tool loop after %s with %s",
+                    tool_name,
+                    _truncate(arguments, _PREVIEW_CHARS),
                 )
                 return ToolResult(
                     success=False,
                     content="You seem to be repeating the same action. Try a different approach.",
                 )
             return result
+        except asyncio.CancelledError:
+            raise
         except Exception as error:
-            log.error(f"Tool {tool_name} error: {error}")
+            log.error("Tool %s error: %s", tool_name, error)
             self._guardrails.observe(tool_name, {}, False)
-            return ToolResult(success=False, content=f"Tool error: {error}")
+            return ToolResult(
+                success=False, content=f"Tool error: {error}", error=str(error)
+            )
+
+    def _drop_unknown_arguments(self, registered_tool: Tool, arguments: dict) -> None:
+        """Drop model-supplied arguments the function cannot accept.
+
+        Functions with ``**kwargs`` keep everything; otherwise anything
+        outside the signature (minus the runtime-injected names, which are
+        already in the signature) is ignored instead of raising TypeError.
+        """
+        try:
+            params = inspect.signature(registered_tool.func).parameters
+        except (TypeError, ValueError):
+            return
+        if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return
+        unknown = [key for key in arguments if key not in params]
+        for key in unknown:
+            del arguments[key]
+        if unknown:
+            log.debug(
+                "Tool %s ignoring unknown arguments: %s",
+                registered_tool.name,
+                ",".join(unknown),
+            )
 
     def _inject_implicit_arguments(
         self, registered_tool: Tool, arguments: dict, tool_call_id: str = ""
     ) -> None:
         """Fill parameters the model is not asked to provide."""
-        import inspect
-
         tool_parameters = inspect.signature(registered_tool.func).parameters
         if "turn_context" in tool_parameters:
             from novakit.tools.context import ToolContext
 
+            current_session = self._session.get_current_session()
+            session_id = (
+                current_session.id
+                if current_session is not None and current_session.id
+                else ""
+            )
             arguments["turn_context"] = ToolContext(
                 llm=self._llm,
                 model=self._model,
@@ -618,6 +706,7 @@ class ToolInvoker:
                 tool_schemas=self._tool_schemas,
                 invoke_nested=self.invoke_nested,
                 tool_call_id=tool_call_id,
+                session_id=session_id,
             )
         if "session_id" in tool_parameters:
             current_session = self._session.get_current_session()
@@ -726,6 +815,27 @@ def has_parsable_arguments(tool_call: ToolCall) -> bool:
         return True
     except json.JSONDecodeError:
         return False
+
+
+def _normalize_tool_result(raw: object) -> ToolResult:
+    """Coerce a tool return value into a ToolResult."""
+    if isinstance(raw, ToolResult):
+        return raw
+    if isinstance(raw, str):
+        return ToolResult(content=raw)
+    if raw is None:
+        return ToolResult(content="")
+    if isinstance(raw, (dict, list)):
+        return ToolResult(content=json.dumps(raw, ensure_ascii=False, default=str))
+    return ToolResult(content=str(raw))
+
+
+def _truncate(value: object, limit: int = _PREVIEW_CHARS) -> str:
+    """Render at most ``limit`` characters of a payload for a log line."""
+    text = value if isinstance(value, str) else repr(value)
+    if len(text) > limit:
+        return text[:limit] + "..."
+    return text
 
 
 def _name_of(tool_call: ToolCall) -> str:

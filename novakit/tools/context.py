@@ -36,3 +36,8 @@ class ToolContext:
     # ``ToolContext(llm, model, provider, tool_schemas, ...)`` keeps binding
     # the 4th argument to ``tool_schemas``. Defaults to ``""``.
     tool_call_id: str = ""
+    # Owning session id, filled by the runtime when a session is active.
+    # Tools that need session-scoped state (e.g. task tools) read it from
+    # here instead of declaring a model-visible ``session_id`` parameter.
+    # Trailing field with a default, so older construction keeps working.
+    session_id: str = ""

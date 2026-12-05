@@ -34,6 +34,13 @@ def _user(content: object) -> Message:
     return Message(role="user", content=content)  # type: ignore[arg-type]
 
 
+class _FakeEncoding:
+    """Stand-in for a tiktoken encoding; never touches the network."""
+
+    def encode(self, text: str) -> list[int]:
+        return [0] * len(text.split())
+
+
 class TestEstimateTokensByType:
     def test_empty_text_returns_zero(self) -> None:
         assert estimate_tokens_by_type("", is_tool_result=False) == 0
@@ -223,18 +230,24 @@ class TestEstimateMessageTokens:
 
         assert result > 0
 
-    def test_openai_model_uses_tiktoken(self) -> None:
+    def test_openai_model_uses_tiktoken(self, monkeypatch: pytest.MonkeyPatch) -> None:
         text = "Hello world"
-        expected = len(tiktoken.encoding_for_model("gpt-4o").encode(text))
+        fake = _FakeEncoding()
+        monkeypatch.setattr(tiktoken, "encoding_for_model", lambda model: fake)
 
         result = estimate_message_tokens(_user(text), model="gpt-4o")
 
-        assert result == expected == 2
+        assert result == len(fake.encode(text))
 
-    def test_openai_prefix_model_uses_tiktoken(self) -> None:
+    def test_openai_prefix_model_uses_tiktoken(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake = _FakeEncoding()
+        monkeypatch.setattr(tiktoken, "encoding_for_model", lambda model: fake)
+
         result = estimate_message_tokens(_user("Hello world"), model="openai-owl")
 
-        assert result > 0
+        assert result == len(fake.encode("Hello world"))
 
     def test_tiktoken_unavailable_falls_back(
         self, monkeypatch: pytest.MonkeyPatch
@@ -251,11 +264,13 @@ class TestEstimateMessageTokens:
         def _raise(model: str) -> tiktoken.Encoding:
             raise KeyError(model)
 
+        fake = _FakeEncoding()
         monkeypatch.setattr(tiktoken, "encoding_for_model", _raise)
+        monkeypatch.setattr(tiktoken, "get_encoding", lambda name: fake)
 
         result = tokenizer._estimate_with_tiktoken(_user("Hello world"), "gpt-4o")
 
-        assert result == len(tiktoken.get_encoding("cl100k_base").encode("Hello world"))
+        assert result == len(fake.encode("Hello world"))
 
     def test_tiktoken_generic_error_returns_none(
         self, monkeypatch: pytest.MonkeyPatch
@@ -269,12 +284,14 @@ class TestEstimateMessageTokens:
     def test_empty_text_returns_none(self) -> None:
         assert tokenizer._estimate_with_tiktoken(_user(""), "gpt-4o") is None
 
-    def test_list_with_text_joins_parts(self) -> None:
+    def test_list_with_text_joins_parts(self, monkeypatch: pytest.MonkeyPatch) -> None:
         msg = _user([{"type": "text", "text": "Hello"}])
+        fake = _FakeEncoding()
+        monkeypatch.setattr(tiktoken, "encoding_for_model", lambda model: fake)
 
         result = tokenizer._estimate_with_tiktoken(msg, model="gpt-4o")
 
-        assert result == len(tiktoken.encoding_for_model("gpt-4o").encode("Hello"))
+        assert result == len(fake.encode("Hello"))
 
     def test_list_without_text_returns_none(self) -> None:
         msg = _user([{"type": "image"}, "stray"])

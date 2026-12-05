@@ -22,16 +22,9 @@ import asyncio
 import os
 from datetime import UTC, datetime
 
-from novakit import Agent, AgentConfig, AgentOptions
+from novakit import Agent, AgentOptions, CoreAgentConfig
 from novakit.events import AgentEvent
-from novakit.llm import (
-    AnthropicProvider,
-    LLMProvider,
-    OllamaProvider,
-    OpenAIProvider,
-    OpenAIResponsesProvider,
-    ToolResult,
-)
+from novakit.llm import LLMProvider, ToolResult, create_provider
 from novakit.tools import ToolRegistry, tool
 
 
@@ -41,74 +34,39 @@ async def current_time() -> ToolResult:
     return ToolResult(content=datetime.now(UTC).isoformat())
 
 
-def _require_env(value: str, name: str) -> str:
-    """Return a nonempty env value or explain which variable to set.
-
-    Args:
-        value: Raw environment variable value.
-        name: Variable name, used in the error message.
-
-    Returns:
-        The stripped value.
-
-    Raises:
-        RuntimeError: When the variable is missing or empty.
-    """
-    if not value:
-        raise RuntimeError(f"Set {name} to run this quickstart.")
-    return value
+_DEFAULT_MODELS = {
+    "openai": "gpt-4o-mini",
+    "openai-responses": "gpt-4o-mini",
+    "openai-response": "gpt-4o-mini",
+    "anthropic": "claude-sonnet-4-5",
+    "ollama": "llama3.1",
+}
 
 
-def build_provider() -> tuple[LLMProvider, str, str]:
+def build_provider() -> tuple[LLMProvider, str]:
     """Build a provider from environment variables.
 
     Reads ``NOVAKIT_PROVIDER`` (``openai`` | ``openai-responses`` |
-    ``anthropic`` | ``ollama``), the matching ``*_API_KEY`` / ``*_BASE_URL``
-    variables, and ``NOVAKIT_MODEL`` (falls back to a default per provider).
+    ``anthropic`` | ``ollama``), lets :func:`create_provider
+    <novakit.llm.factory.create_provider>` pick up the matching
+    ``*_API_KEY`` / ``*_BASE_URL`` variables, and falls back to a default
+    per provider for ``NOVAKIT_MODEL``.
 
     Returns:
-        Tuple of (provider, provider name, model).
+        Tuple of (provider, model).
 
     Raises:
-        RuntimeError: For an unknown provider or a missing cloud API key.
+        RuntimeError: For an unknown provider name.
+        ProviderConfigError: For a missing cloud API key (names the
+            variable to set).
     """
     kind = os.getenv("NOVAKIT_PROVIDER", "openai").strip().lower()
-    model = os.getenv("NOVAKIT_MODEL", "").strip()
-    base_url = os.getenv("OPENAI_BASE_URL", "").strip() or None
-    if kind == "openai":
-        api_key = _require_env(
-            os.getenv("OPENAI_API_KEY", "").strip(), "OPENAI_API_KEY"
+    if kind not in _DEFAULT_MODELS:
+        raise RuntimeError(
+            f"Unknown NOVAKIT_PROVIDER={kind!r}; use openai|openai-responses|anthropic|ollama."
         )
-        return (
-            OpenAIProvider(api_key=api_key, base_url=base_url),
-            kind,
-            model or "gpt-4o-mini",
-        )
-    if kind == "openai-responses":
-        api_key = _require_env(
-            os.getenv("OPENAI_API_KEY", "").strip(), "OPENAI_API_KEY"
-        )
-        return (
-            OpenAIResponsesProvider(api_key=api_key, base_url=base_url),
-            kind,
-            model or "gpt-4o-mini",
-        )
-    if kind == "anthropic":
-        api_key = _require_env(
-            os.getenv("ANTHROPIC_API_KEY", "").strip(), "ANTHROPIC_API_KEY"
-        )
-        base_url = os.getenv("ANTHROPIC_BASE_URL", "").strip() or None
-        return (
-            AnthropicProvider(api_key=api_key, base_url=base_url),
-            kind,
-            model or "claude-sonnet-4-5",
-        )
-    if kind == "ollama":
-        base_url = os.getenv("OLLAMA_BASE_URL", "").strip() or None
-        return OllamaProvider(base_url=base_url), kind, model or "llama3.1"
-    raise RuntimeError(
-        f"Unknown NOVAKIT_PROVIDER={kind!r}; use openai|openai-responses|anthropic|ollama."
-    )
+    model = os.getenv("NOVAKIT_MODEL", "").strip() or _DEFAULT_MODELS[kind]
+    return create_provider(kind), model
 
 
 async def run_turn(
@@ -150,17 +108,24 @@ async def run_turn(
 
 async def main() -> None:
     """Chat with a real provider: tool call first, then a follow-up turn."""
-    provider, provider_name, model = build_provider()
+    provider, model = build_provider()
     registry = ToolRegistry()
     registry.register(current_time)
     agent = Agent(
-        AgentConfig(model=model, provider=provider_name, max_iterations=4),
+        CoreAgentConfig(model=model, provider=provider.provider_name, max_iterations=4),
         provider,
         options=AgentOptions(
             system_prompt="You are a concise assistant.",
             tools=registry,
         ),
     )
+    # One-line equivalent (path 1): prefix form reads the same env vars.
+    # agent = Agent.from_model(
+    #     f"{os.getenv('NOVAKIT_PROVIDER', 'openai')}:{model}",
+    #     options=AgentOptions(
+    #         system_prompt="You are a concise assistant.", tools=registry
+    #     ),
+    # )
     session_id = await run_turn(
         agent, "What time is it? Call the current_time tool to find out."
     )

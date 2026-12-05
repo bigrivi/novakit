@@ -8,6 +8,138 @@ All notable changes to `novakit` are documented here. The format follows
 
 ### Added
 
+- Custom providers without environment variables or a global registry:
+  `create_provider` and `Agent.from_model` accept a keyword-only
+  `providers: Mapping[str, ProviderFactory] | None` mapping custom names
+  to factories (the new `ProviderFactory = Callable[..., LLMProvider]`
+  alias, exported from `novakit.llm`). Mapping keys are folded like names
+  (strip/lowercase plus the `openai-responses` alias) and win over the
+  built-ins; the custom path never reads the environment
+  (`api_key`/`base_url` reach the factory only when passed explicitly, and
+  a factory taking no extra parameters surfaces `TypeError` itself).
+  `normalize_provider_name` gains keyword-only `extra` for the same
+  accepted-name set (unknown-name errors list custom names when given).
+  `Agent.from_model("<name>:<model>", providers={...})` routes custom
+  prefixes through the mapping (splitting out `api_key`/`base_url` from
+  `provider_options` first, so no `TypeError: multiple values`); with a
+  ready `llm=` the prefix only has to match `llm.provider_name`, so a
+  custom instance needs no mapping entry. Documented in a new "Custom
+  providers / 自定义 Provider" section in both configuration guides.
+- `Agent.create(config, llm, **parts)`: explicit-parts classmethod mirroring
+  every `AgentOptions` field as a flat keyword (same names and types; no
+  `options=` parameter). `system_prompt`/`agent_key` take `None` to mean
+  "use the `AgentOptions` default", `missing_session` defaults to `"create"`
+  like `AgentOptions`, and construction delegates to `cls(config, llm,
+  options=...)`, so subclasses inherit it. Documented alongside
+  `__init__`/`from_model` in the bilingual configuration guide with a
+  three-entry selection table.
+- D9: `LLMProvider` gains a non-abstract class attribute `provider_name`
+  (`""` by default; custom providers keep prior behavior). The four built-in
+  providers set it (`"openai"`, `"openai-response"` via the shared
+  `PROVIDER_TYPE_OPENAI_RESPONSE` constant, `"anthropic"`, `"ollama"`), and
+  `Agent` exposes the read-only `effective_provider` (explicit
+  `config.provider`, else the LLM's `provider_name`) used by the start-up log
+  and `ToolContext.provider`; a set-but-different pair logs one construction
+  warning naming both values. Optional `AgentOptions.compaction:
+  CompactionConfig | None` shortcut auto-builds a `DefaultCompactor` over the
+  in-memory session (mutually exclusive with `ports.compactor`; a
+  non-in-memory session without an explicit compactor fails at construction).
+- A4: new minimal `CoreAgentConfig` (`model` required, `provider=""` meaning
+  "take it from the LLM", `max_iterations=100`, `reasoning_effort=None`)
+  satisfying the `CoreConfig` protocol. Exported from `novakit` and
+  `novakit.agent`. `AgentConfig` is unchanged.
+- D2: new `novakit.llm.create_provider(name, *, api_key=None, base_url=None,
+  **options)` (both `openai-responses`/`openai-response` spellings; reads
+  only `OPENAI_API_KEY`/`ANTHROPIC_API_KEY`/`OPENAI_BASE_URL`/
+  `ANTHROPIC_BASE_URL`/`OLLAMA_BASE_URL` when the matching argument is None;
+  unknown names and missing cloud keys raise the new `ProviderConfigError`)
+  plus `Agent.from_model` for `"<provider>:<model>"` one-line construction
+  (prefix-only, llm-only, and agreeing-prefix paths; conflicts raise
+  `ValueError`). `examples/01_quickstart.py` now teaches path 2 with a
+  path-1 one-liner in comments.
+
+- D1/D5: one-shot `Agent.run(user_input, session_id=None, price_lookup=None)`
+  collecting one request's `chat_stream` frames into a frozen `RunResult`
+  (`text`, `session_id`, `stop_reason`, `usage`, `tool_calls`, `cost`,
+  `error`) without duplicating the turn loop; `stop_reason` passes `DONE`
+  reasons through, maps `max_iterations` with its `ErrorInfo`, and uses
+  `"error"` for other failures. Usage sums per-turn `tokens_input` /
+  `tokens_output` / `cache_read_tokens` through a per-call stats collector
+  (`RunUsage` fields stay `None` when no turn reports them); `cost` is
+  estimated with `novakit.pricing.estimate_cost_from_prices` only when a
+  `price_lookup` is given. `Agent.conversation(session_id=None)` returns a
+  thin `Conversation` wrapper holding only the session id. New
+  `examples/21_run_api.py` offline tutorial. Exported from `novakit.agent`
+  (`Conversation`, `ErrorInfo`, `RunResult`, `RunUsage`, `ToolCallRecord`).
+- D10/D4: `novakit` top level now re-exports `ToolResult` and
+  `create_provider` (from `novakit.llm`), `ToolContext` (from
+  `novakit.tools`), and `RunResult` with `Conversation` (from
+  `novakit.agent`); no provider classes, no `ScriptedProvider` (still
+  `novakit.testing` only). New programmatic approval path:
+  `AgentOptions.approval_handler`
+  (`Callable[[ApprovalRequest], Awaitable[bool]] | None`, trailing field)
+  runs as a background task after the `APPROVAL_REQUIRED` bus emit, which
+  still carries the original dict payload unchanged. The frozen
+  `ApprovalRequest` (in `novakit/tools/approval.py`, also exported from
+  `novakit.tools` and `novakit.agent`) carries `id`, `tool_call_id`
+  (`toolCallId`), `tool_name` (`toolName`), `command` (default `""`), and
+  the original payload in `data` (`from_dict` tolerates missing keys but
+  raises `ValueError` on a missing or empty `id`; `to_dict` returns a copy
+  of the original payload). Handler verdicts resolve fail-closed (errors
+  deny, cancellation propagates unresolved), race manual
+  `resolve_approval` first-wins, and coexist with UI subscribers.
+  `ToolInvoker` now also fans top-level approval requests out to the bus,
+  so `agent.on(APPROVAL_REQUIRED, ...)` observes them; nested approvals
+  still emit exactly once.
+- D11: opt-in model-facing wiring for skills, tasks, and checkpoints (none
+ of it auto-registers; hosts call the factory and register the result).
+ `novakit.skills.make_skill_tools(catalog)` builds `list_skills` /
+ `load_skill` (`load_skill` is case-insensitive, unknown names fail with
+ the available list; registering both makes the default
+ `format_available_skills` tool wording true). `novakit.tasks`
+ `.make_task_tools(manager)` builds `task_submit` / `task_get` /
+ `task_wait` / `task_cancel` taking `session_id` from the injected
+ `turn_context` only (outside a live turn they fail with "No session
+ context available"); records serialize as trimmed JSON, and the tools
+ add no shell or code execution. `CheckpointStore.wrap_write_tool(func)`
+ wraps a file-writing function so each call auto-records a pre-image
+ (target: `path` / `filePath` / `file_path` kwarg, else first positional
+ string; on-disk changes are recorded even when the function raises;
+ no-op without an active recorder). `ToolContext` gains a trailing
+ `session_id: str = ""` field filled by the runtime, so session-scoped
+ tools no longer need a model-visible `session_id` parameter.
+- A1: new `novakit.events.typed` submodule (`novakit/events.py` is now the
+  `novakit.events` package; `from novakit.events import AgentEvent,
+  AgentEventFrame, EventBus, done_payload, error_payload` keeps working
+  verbatim) with frozen-dataclass typed views over `chat_stream` frames
+  (`TextDelta`, `ReasoningDelta`, `ToolCallEvent`, `ToolResultEvent` holding
+  the original `ToolResult` as-is, `ApprovalRequired` keeping the raw
+  payload dict with `request=None` when the id is missing or empty,
+  `Done`/`Error`, `SessionStarted`, `Retry`, `ToolInputStart/Delta/End/
+  Error`, generic `CompactionEvent(event, data)` for the compaction/context
+  frames, `ApprovalResult`, `ApprovalHeartbeat`, and `RawEvent`), the
+  `TypedAgentEvent` union, the `LIFECYCLE_EVENTS` set, and the pure
+  `map_frame(event, data)` mapper (`None` for lifecycle frames, `RawEvent`
+  for unmapped frames so no event is dropped). New `Agent.stream(...)`
+  mirroring `chat_stream`'s parameters plus `include_lifecycle: bool =
+  False`, yielding `TypedAgentEvent` in wire order (`SESSION` always maps
+  to `SessionStarted`; lifecycle frames are skipped unless opted in, when
+  they surface as `RawEvent`).
+
+- D3 tool authoring: `@tool` infers the model-facing JSON Schema from type
+  annotations (`str`/`int`/`float`/`bool`, `list[T]`, `dict[str, T]`,
+  `X | None`/`Optional`, `Literal`, `Enum`, `Annotated`) plus Google-style
+  `Args:` descriptions when `parameters` is omitted (unannotated parameters
+  are exposed as strings; `turn_context`/`session_id` are excluded;
+  unsupported or unresolvable annotations raise the new `ToolDefinitionError`
+  from `novakit.tools` at decoration time). `ToolInvoker.execute` now checks
+  required arguments (`Missing required argument(s): ...`), ignores unknown
+  arguments for functions without `**kwargs`, and enforces `Tool.timeout_seconds`
+  (`Tool timed out after {timeout}s`); `@tool`/`register_direct` accept
+  `timeout` and `requires_approval`, the latter binding the new generic
+  `ApprovalRequiredBehavior` unless an explicit `set_behavior` wins. New
+  offline `examples/22_tool_authoring.py` and bilingual "Authoring tools" /
+  "编写工具" guide sections.
 - Bilingual English/Chinese docs with English default and /zh/.
 - Backward-compatible nested tool-call seam: `ToolContext.invoke_nested` and
   `ToolInvoker(persist=False)` / `invoke_nested()` reuse the
@@ -21,6 +153,189 @@ All notable changes to `novakit` are documented here. The format follows
   a tool from `get_schema()` while `get()`/`call()`/`list_tools()` keep working
   (model visibility, not execution authorization; preserved by
   `ToolRegistry(source=...)`).
+- D6 MCP bridge and child-process environment policy: new
+  `novakit.mcp.register_mcp_tools(registry, client, *, server_name,
+  prefix=True)` registers every `list_tools` entry with collision-safe
+  `allocate` names (honoring pre-existing registry names), `from_mcp=True`,
+  and `read_only=False` (a server's side effects are unknown), returning the
+  public names; tool failures (`isError`) and `McpError` both surface as
+  failed `ToolResult`s. New frozen `novakit.tasks.EnvPolicy`
+  (`inherit`/`allow`/`extra`, with `build()`) filters inherited environments
+  for `StdioTransport` (`env_policy=` parameter; `create_transport` gains
+  `inherit_env`/`env_allow` config keys with explicit `env` still winning)
+  and `run_process` (`env_policy=` parameter, `environment=` overriding on
+  top); without a policy both keep the old inherit-everything behavior, which
+  can leak secrets such as API keys to child processes.
+- Note: the `0.1.0` entry below says `ToolRegistry.from_mcp`, but no such
+  method exists; the marker is the `Tool.from_mcp` field (set via
+  `register_direct(..., from_mcp=True)`, as the new bridge does).
+- Deterministic test doubles: `novakit.testing.ScriptedProvider` replays a
+  fixed `Turn` script (`text`/`tool_call`/`tool_calls`/`error`/
+  `reasoning_then_text`), one turn per model call, records each request on
+  `requests` for assertions, and raises a clear `RuntimeError` when the
+  script runs out. `FakerLLMProvider` is unchanged.
+
+### Changed
+
+- D3: tools registered via `@tool` without explicit `parameters` now expose
+  an inferred schema (previously empty) whenever the function declares at
+  least one non-injected parameter; `register_direct` behavior is unchanged
+  (no inference). Explicit `parameters=` keeps working exactly as before.
+- A3: `get_registry()` and `ToolRegistry.register_by_metadata()` are
+  deprecated (both now emit `DeprecationWarning`; prefer an explicitly
+  constructed `ToolRegistry()` with `register()` / `register_direct()`).
+  The global `_tool_metadata` table is retained as the `register()`
+  fallback. Known downstream caller: Nova's `nova/agent/toolset.py:236`
+  uses `register_by_metadata` (warning reaches there by design during the
+  notice period).
+
+### Fixed
+
+- B6: `chat_stream(..., session_id="...")` with an unknown id no longer
+  silently creates an unrelated session. The new
+  `AgentOptions.missing_session` (`"create"` default, `"error"` opt-in)
+  controls the behavior: `"create"` keeps the old flow but logs a `warning`
+  naming the requested id, while `"error"` raises the new
+  `SessionNotFoundError` (exported from `novakit.session`, message contains
+  the id) before anything is created. `session_id=None` is unchanged.
+- B1: `DONE` is now emitted on the `EventBus` exactly once per terminal state.
+  `_stop_if_aborted` returns the stopped payload without emitting and the
+  no-tool completion path in `_run_turn` yields without emitting, so
+  `_run_request` is the single `DONE` emit point; stream frame sequences and
+  payloads are unchanged (`completed`/`stopped` previously emitted twice).
+  `_run_turn` has no production caller besides `_run_request` (verified by
+  grep); direct `_run_turn` uses in tests keep the same yielded frames.
+- B2: `ToolGuardrails` observations are now scoped to one user request.
+  `chat_stream` resets (or rebuilds via the new optional
+  `AgentOptions.guardrails_factory: Callable[[], ToolGuardrails] | None`) once
+  at the outermost layer, outside the overflow-compaction retry loop inside
+  `_run_request`, so retries keep accumulating within the request while
+  independent requests no longer accumulate toward `HALT`. `_calls` is a
+  `deque` trimmed to the decision window
+  (`max(max_same_call, max_no_write_reads) + 1`), `_last_write_index` is
+  adjusted on trim with identical decisions, and `_hash_args` uses `sha256`
+  (still truncated to 16 chars). Thresholds and default `read_tools` are
+  unchanged.
+- B12: `chat_stream` now raises the new `MissingProviderError` (a
+  `RuntimeError` subclass, exported from `novakit.agent`) at the very start
+  when no LLM provider is configured, before any session is created or user
+  message is written; the message keeps the `"Agent has no LLM provider"`
+  prefix so legacy `except RuntimeError` handlers keep working. Inner
+  checks in `_run_request`/`_start_completion_stream`/`_invoke_tools` raise
+  the same type; `compact_now` and the `llm=None`-accepting constructor are
+  unchanged.
+- B4: `_start_request` now awaits `begin_turn` when it returns an awaitable
+  (`inspect.isawaitable`), so `async def` hooks actually execute; `BeginTurn`
+  is typed `Callable[..., object | Awaitable[object]]`. Hook errors still
+  propagate as before.
+- B14: bounded the `curl|wget|fetch --data` exfiltration rule to a 200-char
+  window (was unbounded `.*` plus lookahead with cubic backtracking) and
+  capped threat-scan input at `MAX_SCAN_CHARS` (256 KiB) overall /
+  `MAX_LINE_CHARS` (2000) per line with `debug` logging; adversarial inputs
+  (`"curl --data " * 5000`, `"curl " * 50000`, `"a" * 1_000_000`) now scan in
+  milliseconds.
+- B13: `CheckpointStore` validates session/checkpoint identifiers as single
+  path segments and confines resolved directories inside the store root.
+  Destructive methods raise `ValueError` on unsafe ids, read-only methods
+  return empty results, and `begin_turn` returns `None` with a warning.
+- B11: tool arguments and result previews now log at `DEBUG` (truncated to
+  200 chars); `INFO` keeps only the tool name, elapsed time, and success flag.
+  The guardrail-halt warning logs a truncated argument excerpt.
+- B16: `BackgroundTaskManager.submit` raises `RuntimeError` when called
+  without a running event loop before touching any internal state, and rolls
+  back the task record and completion event if task creation fails.
+- B15: `run_process` decodes child output with an incremental UTF-8 decoder
+  (flushed with `final=True` at EOF and on cancellation) instead of decoding
+  each 8 KiB chunk independently, so multibyte characters are never split
+  into replacement characters.
+- B17: skill frontmatter now parses `>`/`|` block scalars (including `>-`/
+  `|-`) and indented plain multiline values without PyYAML, still only
+  reading `name`/`description`/`compatibility`/`allowed-tools`;
+  `scan_skills_dir` keeps its return type/order but logs a `warning` with the
+  directory path and reason for parse failures and duplicates (both kept and
+  dropped paths), and new `scan_skills_report()` returns a
+  `SkillScanReport(summaries, issues)` with structured `SkillScanIssue`
+  records.
+- B18: `format_available_skills` accepts keyword-only `list_tool`/
+  `load_tool` (default `"list_skills"`/`"load_skill"`, output unchanged);
+  passing `None` omits the corresponding hint sentence so hosts without those
+  tools stop advertising calls the model cannot make.
+- B3: `ToolInvoker.execute` now runs sync tools via `asyncio.to_thread` and
+  normalizes return values (`ToolResult` as-is; `str` as content;
+  `dict`/`list` as JSON; `None` as empty content; anything else via `str()`),
+  so sync functions and non-`ToolResult` returns no longer leak
+  `await`/`content` internals to the model; failures keep the
+  `"Tool error: "` prefix and now also fill the `error` field.
+  `CancelledError` still propagates; `ToolRegistry.call` is unchanged.
+- B5: `@tool` and `ToolRegistry.register_direct` accept `read_only` and
+  `concurrent_safe` (both default `True`, semantics unchanged) and record
+  them on `Tool`; the decorator also stamps metadata on the function as
+  `__novakit_tool__`, which `register()` prefers over the global
+  `_tool_metadata` table (so `@tool(name="x")` on a differently-named
+  function resolves), while `register_by_metadata` keeps working.
+  Registering a function with neither description nor schema logs a warning
+  (still registers), as does overwriting a global-table name with a
+  different function. `concurrent_safe` is recorded only and does not
+  affect scheduling yet (S1 future item).
+- B8: MCP client/transport robustness (6 items): stdio peer exit (EOF)
+  now fails all pending requests with `ConnectionError` (transport-level,
+  matching the existing `RuntimeError`-for-transport / `McpError`-for-protocol
+  split) and later requests raise immediately; `close()` also fails pending
+  requests instead of leaving them to time out. New `McpClient.call_tool_result`
+  returns a `ToolCallResult(content, is_error, text)` dataclass;
+  `call_tool -> str` behavior is unchanged (still returns text even when
+  `isError` is set; docstring now says so). `list_tools` follows `nextCursor`
+  pages until exhausted. Inbound server requests (`method` + `id`) are
+  answered: `ping` with `{}` result, anything else with `-32601`; reply
+  failures are dropped with a debug log. `StdioTransport` gains a `timeout`
+  parameter (same name/default `120` as `HttpTransport.timeout`) used for
+  `send_request`, wired through `create_transport({"command": ...,
+  "timeout": ...})` with no config keys removed. Response/request id matching
+  uses `is not None` so numeric id `0` works.
+- B9: fixed three provider parser defects (strict-xfail regressions now
+  pass): the Ollama stream parser no longer raises `UnboundLocalError` when
+  a later chunk arrives after corrupt stored arguments (stored state falls
+  back to `{}` and merges); the OpenAI Responses stream parser now creates
+  the tool-call entry from a done-only `function_call` item (id from
+  `call_id`/`id`), so no `KeyError` is raised; non-stream Responses
+  `function_call` items without `arguments` now default to `"{}"` instead
+  of serializing `None` as `"null"`.
+- B10: removed the implicit tiktoken network dependency from the tokenizer
+  tests (fake encoders via monkeypatch, so they run offline);
+  `_estimate_with_tiktoken` now logs failures with `log.debug(...
+  exc_info=True)` instead of staying silent; the "Unknown context window"
+  warning no longer points at a nonexistent Nova `config.json` path and
+  instead directs hosts to inject a custom `TokenResolver` or set the new
+  `CompactionConfig.context_window_override` (default `None`, wired into
+  `get_context_limit`/`evaluate_compaction`/`compact`/`DefaultCompactor`,
+  so known-model behavior is unchanged).
+- B19 (4 items): `CheckpointStore` gains `clear_current_recorder()`
+  (token-aware; hosts should call it at turn end; `begin_turn` still
+  overwrites outright and `record_write` without a recorder stays a silent
+  no-op); checkpoint post-hashes normalize CRLF to LF on both write and
+  `_still_matches`, so a Windows text-mode write no longer counts as
+  changed-since (other byte changes still do); `is_context_overflow`
+  accepts keyword-only `extra_patterns`/`extra_non_overflow_patterns` for
+  localized provider messages (built-in English tuples unchanged;
+  `OVERFLOW_PATTERNS` stays a tuple); new `terminate_process_tree()`
+  (SIGTERM to the group, taskkill without `/F` on Windows) with
+  `kill_process_tree` SIGKILL semantics unchanged, and `run_process`
+  cancellation now does terminate → `grace_seconds` (default `2.0`) →
+  SIGKILL → 1 s wait, so the extra wait is bounded by
+  `grace_seconds + 1`. B7: `SessionContext` counter docstring now records
+  that `InMemorySession`/mainstream hosts count `message_count`/`turn_count`
+  per message while `fork.py` derives `turn_count` from user messages
+  (known inconsistency, behavior unchanged).
+- D9: the `effective_provider` mismatch warning no longer misfires on Nova's
+  provider vocabulary: the comparison folds case/whitespace and the host
+  aliases `openai-compatible` → `openai` and `openai-responses` →
+  `openai-response` before comparing, so `provider="openai-compatible"`
+  with `OpenAIProvider` (and `openai-responses` with
+  `OpenAIResponsesProvider`) stays quiet. `effective_provider` still
+  returns the explicit `config.provider` value verbatim, and genuine
+  mismatches (e.g. `anthropic` + `OpenAIProvider`) still warn exactly
+  once. The alias map lives in `novakit.agent.core` (not the LLM
+  factory) so `create_provider` accepts no new names.
 
 ## [0.1.0] - 2026-11-26
 

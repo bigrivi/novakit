@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Mapping
 
 import pytest
@@ -533,3 +534,75 @@ def test_resolve_foreground_wait(
         )
         == expected
     )
+
+
+@pytest.mark.asyncio
+async def test_submit_without_running_loop_leaves_no_state_and_quota_intact() -> None:
+    manager = BackgroundTaskManager(max_concurrent=4, max_per_session=2)
+
+    async def execute(
+        _arguments: Mapping[str, object], _context: TaskExecutionContext
+    ) -> TaskExecutionResult:
+        return TaskExecutionResult(success=True)
+
+    manager.register_executor(FunctionExecutor("ok", execute))
+    errors: list[BaseException] = []
+
+    def attempt() -> None:
+        try:
+            manager.submit(
+                "ok",
+                {},
+                session_id="s",
+                label="no-loop",
+                timeout_seconds=1,
+                background=True,
+            )
+        except BaseException as error:
+            errors.append(error)
+
+    worker = threading.Thread(target=attempt)
+    worker.start()
+    worker.join()
+
+    assert len(errors) == 1
+    assert isinstance(errors[0], RuntimeError)
+    assert "running event loop" in str(errors[0])
+    assert len(manager._records) == 0
+    assert len(manager._completion_events) == 0
+
+    first = manager.submit(
+        "ok", {}, session_id="s", label="one", timeout_seconds=1, background=True
+    )
+    second = manager.submit(
+        "ok", {}, session_id="s", label="two", timeout_seconds=1, background=True
+    )
+    assert (await manager.wait(first.task_id, "s", timeout=2)) is not None
+    assert (await manager.wait(second.task_id, "s", timeout=2)) is not None
+    await manager.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_submit_rolls_back_record_when_task_creation_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager = BackgroundTaskManager()
+
+    async def execute(
+        _arguments: Mapping[str, object], _context: TaskExecutionContext
+    ) -> TaskExecutionResult:
+        return TaskExecutionResult(success=True)
+
+    manager.register_executor(FunctionExecutor("ok", execute))
+
+    def boom(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(asyncio, "create_task", boom)
+    with pytest.raises(RuntimeError, match="boom"):
+        manager.submit(
+            "ok", {}, session_id="s", label="ok", timeout_seconds=1, background=True
+        )
+
+    assert len(manager._records) == 0
+    assert len(manager._completion_events) == 0

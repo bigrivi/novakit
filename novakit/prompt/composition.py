@@ -92,11 +92,21 @@ def format_subagent_roster(records: Iterable[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def format_available_skills(skills: Sequence[object] | None) -> str:
+def format_available_skills(
+    skills: Sequence[object] | None,
+    *,
+    list_tool: str | None = "list_skills",
+    load_tool: str | None = "load_skill",
+) -> str:
     """Format abbreviated skill summaries for a system prompt.
 
     Args:
         skills: Skill summaries exposing name and description attributes.
+        list_tool: Tool name used to fetch full skill details; when None,
+            the list hint is omitted. Hosts without this tool should pass
+            None instead of advertising a tool that does not exist.
+        load_tool: Tool name used to load a chosen skill; when None, the
+            load hint is omitted.
 
     Returns:
         A compact skill list, including the host-neutral retrieval reminder.
@@ -114,10 +124,22 @@ def format_available_skills(skills: Sequence[object] | None) -> str:
         if len(first_sentence) > 80:
             first_sentence = first_sentence[:77].rstrip() + "..."
         lines.append(f"- {name}: {first_sentence}")
-    lines.append(
-        "- Descriptions above are abbreviated. Call `list_skills` for full "
-        "details, or `load_skill` with the exact name once you have chosen."
-    )
+    if list_tool is not None and load_tool is not None:
+        lines.append(
+            "- Descriptions above are abbreviated. "
+            f"Call `{list_tool}` for full details, "
+            f"or `{load_tool}` with the exact name once you have chosen."
+        )
+    elif list_tool is not None:
+        lines.append(
+            "- Descriptions above are abbreviated. "
+            f"Call `{list_tool}` for full details."
+        )
+    elif load_tool is not None:
+        lines.append(
+            "- Descriptions above are abbreviated. "
+            f"Call `{load_tool}` with the exact name once you have chosen."
+        )
     return "\n".join(lines)
 
 

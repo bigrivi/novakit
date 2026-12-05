@@ -1,5 +1,7 @@
 """Leaf modules extracted to novakit keep one behavior and one identity."""
 
+import re
+
 import pytest
 
 from novakit import CoreConfig
@@ -169,3 +171,25 @@ def test_overflow_classifiers_match_provider_rejections() -> None:
         None, context_window=100, tokens_input=90, cache_read_tokens=20
     )
     assert not is_context_overflow(None, context_window=100, tokens_input=10)
+
+
+def test_b19_overflow_extra_patterns_match_localized_text() -> None:
+    extra = (re.compile("上下文长度"),)
+    assert not is_context_overflow("上下文长度超出限制")
+    assert is_context_overflow("上下文长度超出限制", extra_patterns=extra)
+
+
+def test_b19_overflow_extra_non_overflow_wins() -> None:
+    extra_overflow = (re.compile("上下文长度"),)
+    extra_exclusion = (re.compile("限流"),)
+    assert not is_context_overflow(
+        "上下文长度超出限制，但限流稍后再试",
+        extra_patterns=extra_overflow,
+        extra_non_overflow_patterns=extra_exclusion,
+    )
+
+
+def test_b19_overflow_defaults_unchanged() -> None:
+    assert OVERFLOW_PATTERNS and isinstance(OVERFLOW_PATTERNS, tuple)
+    assert not is_context_overflow("上下文长度超出限制")
+    assert not is_context_overflow("ThrottlingException: Too many tokens")

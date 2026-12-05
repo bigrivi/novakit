@@ -100,6 +100,7 @@ def test_constructor_delegates_all_state_to_runtime_initializer() -> None:
         "config",
         "agent_key",
         "llm",
+        "_effective_provider",
         "session",
         "tool_registry",
         "_events",
@@ -115,7 +116,10 @@ def test_constructor_delegates_all_state_to_runtime_initializer() -> None:
         "_compactor",
         "_approval",
         "_guardrails",
+        "_guardrails_factory",
         "_begin_turn",
+        "_approval_handler",
+        "_approval_tasks",
         "_abort_event",
     }
 

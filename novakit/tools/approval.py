@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncGenerator
-from typing import Protocol
+from dataclasses import dataclass, field
+from typing import Any, Protocol
 
 
 class ApprovalManager(Protocol):
@@ -222,7 +223,9 @@ class InMemoryApprovalManager:
             remember: Whether to remember an approval for this session.
 
         Returns:
-            True when the request existed and was resolved.
+            True when the request existed and was resolved. A second call
+            for the same id returns False: the first verdict wins and the
+            loser is a harmless no-op.
         """
         if req_id not in self._pending:
             return False
@@ -250,4 +253,62 @@ async def _settle(task: asyncio.Task[bool]) -> None:
         pass
 
 
-__all__ = ["ApprovalManager", "InMemoryApprovalManager"]
+@dataclass(frozen=True)
+class ApprovalRequest:
+    """Typed view of an approval request payload.
+
+    The agent still emits the original request ``dict`` on the event stream
+    and bus; this is only the shape handed to a programmatic
+    ``AgentOptions.approval_handler``. ``to_dict`` returns a copy of the
+    original payload, so ``from_dict(d).to_dict() == d``.
+    """
+
+    id: str
+    tool_call_id: str = ""
+    tool_name: str = ""
+    command: str = ""
+    data: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> ApprovalRequest:
+        """Build a request from an approval payload, tolerating missing keys.
+
+        Args:
+            payload: Raw approval payload carrying ``id`` plus the
+                ``toolCallId``/``toolName``/``command`` keys the invoker
+                fills in.
+
+        Returns:
+            The typed request; ``data`` keeps the full original payload.
+
+        Raises:
+            ValueError: When ``id`` is missing or empty (the invoker only
+                guarantees ``get("id", "")``, so an empty id means the
+                request cannot be resolved back).
+        """
+        request_id = payload.get("id", "")
+        if not isinstance(request_id, str) or not request_id:
+            raise ValueError("approval payload has no request id")
+        return cls(
+            id=request_id,
+            tool_call_id=_payload_text(payload.get("toolCallId")),
+            tool_name=_payload_text(payload.get("toolName")),
+            command=_payload_text(payload.get("command")),
+            data=dict(payload),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a copy of the original payload.
+
+        Returns:
+            A new dict equal to the payload this request was built from.
+        """
+        return dict(self.data)
+
+
+def _payload_text(value: object) -> str:
+    """Coerce an optional payload field to text, defaulting to ``""``."""
+    return value if isinstance(value, str) else ""
+
+
+__all__ = ["ApprovalManager", "ApprovalRequest", "InMemoryApprovalManager"]

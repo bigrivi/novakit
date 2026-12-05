@@ -98,15 +98,18 @@ def test_register_by_metadata_branches() -> None:
     from novakit.tools import registry as registry_module
 
     registry = ToolRegistry()
-    assert registry.register_by_metadata("definitely-missing") is False
+    with pytest.warns(DeprecationWarning, match="register_by_metadata"):
+        assert registry.register_by_metadata("definitely-missing") is False
 
     registry_module._tool_metadata["broken-entry"] = {"name": "broken-entry"}
     try:
-        assert registry.register_by_metadata("broken-entry") is False
+        with pytest.warns(DeprecationWarning, match="register_by_metadata"):
+            assert registry.register_by_metadata("broken-entry") is False
     finally:
         registry_module._tool_metadata.pop("broken-entry", None)
 
-    assert registry.register_by_metadata("custom") is True
+    with pytest.warns(DeprecationWarning, match="register_by_metadata"):
+        assert registry.register_by_metadata("custom") is True
     assert registry.get("custom") is not None
 
 
@@ -121,7 +124,8 @@ def test_register_direct_unregister_get_list_and_global() -> None:
     assert registry.get("sync") is None
     registry.unregister("sync")
 
-    assert get_registry() is get_registry()
+    with pytest.warns(DeprecationWarning, match="get_registry"):
+        assert get_registry() is get_registry()
 
 
 def test_tool_defaults() -> None:

@@ -8,6 +8,7 @@ from novakit.session.models import (
     NewMessage,
     Session,
     SessionContext,
+    SessionNotFoundError,
     decode_display_text,
     encode_display_text,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "NewMessage",
     "Session",
     "SessionContext",
+    "SessionNotFoundError",
     "SessionProtocol",
     "decode_display_text",
     "encode_display_text",

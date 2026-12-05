@@ -258,7 +258,9 @@ async def compact(
             pending,
             keep_tokens=min(
                 cfg.summary_keep_tokens,
-                compaction_threshold(get_context_limit(model, provider, resolver), cfg)
+                compaction_threshold(
+                    get_context_limit(model, provider, resolver, config=cfg), cfg
+                )
                 // 2,
             ),
             resolver=resolver,
@@ -513,7 +515,9 @@ class DefaultCompactor:
             # short of full at the very moment compaction fires. Deriving it from
             # compaction_threshold keeps the figure and the trigger in lockstep.
             limit = compaction_threshold(
-                get_context_limit(self.model, self.provider, self._resolver),
+                get_context_limit(
+                    self.model, self.provider, self._resolver, config=self._config
+                ),
                 self._config,
             )
             percent = int(used / limit * 100) if limit else 0
@@ -585,7 +589,9 @@ class DefaultCompactor:
                     fresh, self.model, compacted_at_of(session), self._resolver
                 )
                 limit_after = compaction_threshold(
-                    get_context_limit(self.model, self.provider, self._resolver),
+                    get_context_limit(
+                        self.model, self.provider, self._resolver, config=self._config
+                    ),
                     self._config,
                 )
                 percent_after = (

@@ -195,7 +195,19 @@ class _ResponsesStreamParser(StreamParser):
             item = event.get("item", {})
             if item.get("type") == "function_call":
                 output_index = event.get("output_index", 0)
-                call_state = self._tool_calls.get(output_index, {})
+                call_state = self._tool_calls.get(output_index)
+                if call_state is None:
+                    call_state = {
+                        "id": item.get(
+                            "call_id", item.get("id", f"call_{output_index}")
+                        ),
+                        "name": "",
+                        "arguments": "",
+                        "ended": False,
+                        "invalid": False,
+                        "emitted": False,
+                    }
+                    self._tool_calls[output_index] = call_state
                 if item.get("arguments"):
                     acc.guard_tool_args(len(str(item["arguments"])))
                     call_state["arguments"] = item["arguments"]
@@ -292,6 +304,8 @@ class OpenAIResponsesProvider(HttpProvider):
         connector_kwargs={"limit": 10, "limit_per_host": 5, "ttl_dns_cache": 300},
     )
     trace_label = PROVIDER_TYPE_OPENAI_RESPONSE
+
+    provider_name: str = PROVIDER_TYPE_OPENAI_RESPONSE
 
     def __init__(
         self,
@@ -538,13 +552,16 @@ class OpenAIResponsesProvider(HttpProvider):
                     if isinstance(part, dict) and part.get("type") == "output_text":
                         text_parts.append(part.get("text", ""))
             elif item_type == "function_call":
+                raw_args = item.get("arguments", "{}")
+                if raw_args is None:
+                    raw_args = "{}"
                 tool_calls.append(
                     ToolCall(
                         id=str(item.get("call_id") or item.get("id") or ""),
                         name=item.get("name", ""),
-                        arguments=item.get("arguments", "{}")
-                        if isinstance(item.get("arguments"), str)
-                        else json.dumps(item.get("arguments"), ensure_ascii=False),
+                        arguments=(raw_args or "{}")
+                        if isinstance(raw_args, str)
+                        else json.dumps(raw_args, ensure_ascii=False),
                     )
                 )
             # reasoning type is ignored (encrypted)

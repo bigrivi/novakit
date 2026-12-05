@@ -37,14 +37,31 @@ Key behavior:
 
 ## Process helper
 
-`novakit.tasks.process.run_process` executes an explicit argv/cwd/environment,
-streams merged output, and kills the process tree on cancellation:
+`novakit.tasks.process.run_process` executes an explicit argv in an explicit
+cwd, streams merged output into a caller-supplied `TaskExecutionContext`,
+and returns a `TaskExecutionResult`:
 
 ```python
 from novakit.tasks import run_process
 
-result = await run_process(["echo", "hello"], cwd="/tmp")
-print(result.returncode, result.output)
+
+class CollectingContext:
+    def __init__(self) -> None:
+        self.chunks: list[str] = []
+
+    def write_output(self, text: str) -> None:
+        self.chunks.append(text)
+
+    def update_progress(self, progress, message=None) -> None:
+        pass
+
+    def set_metadata(self, key, value) -> None:
+        pass
+
+
+ctx = CollectingContext()
+result = await run_process(["echo", "hello"], cwd="/tmp", context=ctx)
+print(result.success, result.exit_code, "".join(ctx.chunks).strip())
 ```
 
 `kill_process_tree` is the cross-platform termination primitive used on
@@ -57,9 +74,30 @@ and `DEFAULT_MAX_OUTPUT_CHARS` so long-running hosts stay bounded. Terminal
 statuses are listed in `TERMINAL_STATUSES`; each `TaskRecord` carries
 `TaskStatus`, progress, and truncated output.
 
+## Model-facing task tools
+
+`novakit.tasks.make_task_tools(manager)` builds opt-in `task_submit` /
+`task_get` / `task_wait` / `task_cancel` tools over a manager whose executors
+the host already registered. Nothing registers automatically — the host
+registers the returned functions on its own `ToolRegistry`:
+
+```python
+from novakit.tasks import make_task_tools
+
+for func in make_task_tools(manager):
+    registry.register(func)
+```
+
+`session_id` never appears in a tool schema: it is taken from the injected
+`turn_context` only, so calls outside a live turn fail with "No session
+context available". Records serialize as trimmed JSON (`task_id`, `kind`,
+`status`, `result`, `error`, `progress`, `label`). These tools only submit,
+poll, and cancel host-registered kinds — they add no shell or code execution.
+
 ## API reference
 
 ::: novakit.tasks.BackgroundTaskManager
 ::: novakit.tasks.TaskExecutor
 ::: novakit.tasks.TaskRecord
+::: novakit.tasks.make_task_tools
 ::: novakit.tasks.run_process

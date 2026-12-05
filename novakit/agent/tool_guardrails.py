@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -52,7 +53,7 @@ class ToolGuardrails:
         )
     )
 
-    _calls: list[GuardrailObservation] = field(default_factory=list)
+    _calls: deque[GuardrailObservation] = field(default_factory=deque)
     _consecutive_failures: dict[str, int] = field(default_factory=dict)
 
     _last_write_index: int = 0
@@ -60,7 +61,7 @@ class ToolGuardrails:
     @staticmethod
     def _hash_args(args: dict[str, Any]) -> str:
         raw = json.dumps(args, sort_keys=True, default=str)
-        return hashlib.md5(raw.encode()).hexdigest()[:16]
+        return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
     def observe(
         self, tool_name: str, args: dict[str, Any], success: bool
@@ -87,30 +88,42 @@ class ToolGuardrails:
             self._last_write_index = len(self._calls)
 
         consecutive_same = 0
-        for prev in reversed(self._calls[:-1]):
+        skipped_current = False
+        for prev in reversed(self._calls):
+            if not skipped_current:
+                skipped_current = True
+                continue
             if prev.tool_name == tool_name and prev.args_hash == args_hash:
                 consecutive_same += 1
             else:
                 break
 
+        decision = GuardrailAction.ALLOW
         if consecutive_same >= self.max_same_call:
-            return GuardrailAction.HALT
-
-        if not success:
+            decision = GuardrailAction.HALT
+        elif not success:
             key = f"{tool_name}:{args_hash}"
             self._consecutive_failures[key] = self._consecutive_failures.get(key, 0) + 1
             if self._consecutive_failures[key] >= self.max_same_failure:
-                return GuardrailAction.HALT
+                decision = GuardrailAction.HALT
         else:
             key = f"{tool_name}:{args_hash}"
             self._consecutive_failures.pop(key, None)
 
-        if tool_name in self.read_tools:
+        if decision is GuardrailAction.ALLOW and tool_name in self.read_tools:
             recent_no_write = len(self._calls) - self._last_write_index
             if recent_no_write > self.max_no_write_reads:
-                return GuardrailAction.WARN
+                decision = GuardrailAction.WARN
 
-        return GuardrailAction.ALLOW
+        self._trim_window()
+        return decision
+
+    def _trim_window(self) -> None:
+        """Drop observations older than any loop decision can still read."""
+        window = max(self.max_same_call + 1, self.max_no_write_reads + 1, 2)
+        while len(self._calls) > window:
+            self._calls.popleft()
+            self._last_write_index = max(0, self._last_write_index - 1)
 
     def reset(self) -> None:
         """Clear all observations and loop counters for a new request."""

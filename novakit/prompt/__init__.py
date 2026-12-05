@@ -17,6 +17,8 @@ from novakit.prompt.project_instructions import (
     discover_project_instructions,
 )
 from novakit.prompt.threat_patterns import (
+    MAX_LINE_CHARS,
+    MAX_SCAN_CHARS,
     THREAT_PATTERNS,
     has_threats,
     scan_text,
@@ -25,6 +27,8 @@ from novakit.prompt.threat_patterns import (
 __all__ = [
     "GLOBAL_FILENAMES",
     "MAX_BLOCK_BYTES",
+    "MAX_LINE_CHARS",
+    "MAX_SCAN_CHARS",
     "PROJECT_FILENAMES",
     "PROJECT_THREAT_CATEGORIES",
     "THREAT_PATTERNS",

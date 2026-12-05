@@ -57,6 +57,51 @@ uv sync --extra dev
 
 ## Quickstart
 
+Define your provider explicitly (key and optional endpoint), then run one
+request:
+
+```python
+import asyncio
+import os
+from datetime import UTC, datetime
+
+from novakit import Agent
+from novakit.llm import create_provider
+from novakit.tools import tool
+
+
+@tool(description="Return the current UTC time in ISO 8601.")
+def current_time() -> str:
+    """Return the current UTC time."""
+    return datetime.now(UTC).isoformat()
+
+
+async def main() -> None:
+    # The provider is yours to define: where the key comes from and which
+    # endpoint to talk to (base_url is optional, for gateways/proxies).
+    api_key = os.environ["OPENAI_API_KEY"]
+    base_url = os.getenv("OPENAI_BASE_URL")
+    llm = create_provider("openai", api_key=api_key, base_url=base_url)
+    agent = Agent.from_model("gpt-4o-mini", llm=llm, tools=[current_time])
+    result = await agent.run("What time is it? Call current_time to find out.")
+    print(result.text)
+
+
+asyncio.run(main())
+```
+
+Prefer one line? `Agent.from_model("openai:gpt-4o-mini", tools=[current_time])`
+builds the provider from the `"provider:model"` prefix and `OPENAI_API_KEY`
+for you.
+
+The default session lives only in the `Agent` instance.
+
+### Offline without a key
+
+No key or network? Replay deterministic turns with `FakerLLMProvider`.
+Nothing is written to `HOME`, `NOVA_HOME`, or `~/.nova`, and no database
+connection is opened:
+
 ```python
 import asyncio
 
@@ -76,8 +121,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-The default session lives only in the `Agent` instance. Nothing is written to
-`HOME`, `NOVA_HOME`, or `~/.nova`, and no database connection is opened.
+`examples/02_events_and_streaming.py` continues the offline tour with events
+and streaming.
 
 ## Examples
 
@@ -121,25 +166,16 @@ for task-local delegation depth; neither performs persistence or global lookups.
 
 ### Configuration
 
-The runtime depends on the narrow `CoreConfig` protocol:
+The runtime depends on the narrow `CoreConfig` protocol with four fields:
+`model`, `provider`, `max_iterations`, `reasoning_effort`. `max_iterations`
+caps model turns per request; it defaults to `100` in both config dataclasses,
+so it only needs setting when bounding long tool loops.
 
-- `model`
-- `provider`
-- `max_iterations`
-- `reasoning_effort`
-
-`AgentConfig` remains a concrete, backward-compatible superset with Nova's
-original field order. Only the four `CoreConfig` fields affect the standalone
-core; the rest are host compatibility fields the core ignores:
-
-| Field | Owner | Meaning |
-| --- | --- | --- |
-| `model` / `provider` / `max_iterations` / `reasoning_effort` | core | Read by the turn loop |
-| `max_tokens` / `temperature` / `tools` / `memory_review_interval` / `shell_review` / `permission_mode` / `shell_read_only` | host | Kept for compatibility; ignored by core |
-
-Field order is frozen in `0.x`: do not add host fields to `AgentConfig`, and
-removing or reordering fields is a major change. New hosts can depend on a
-`CoreConfig`-shaped object instead of inheriting compatibility fields:
+`AgentConfig` is a concrete superset kept for host compatibility (Nova, the
+first host product built on this SDK, still constructs it directly). The full
+core/host field table and migration notes live in
+[`docs/en/reference/compat.md`](docs/en/reference/compat.md); new hosts can
+depend on any `CoreConfig`-shaped object instead:
 
 ```python
 from dataclasses import dataclass

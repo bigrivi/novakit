@@ -26,7 +26,9 @@ Example — annotate aggregated usage rows, summarizing priced coverage:
 from novakit.pricing import usage_cost
 
 rows = [{"model": "my-model", "input": 1200, "output": 300, "cache_read": 0}]
-summary = usage_cost(rows, prices_for_model=lambda model: {"input": 3.0, "output": 15.0})
+summary = usage_cost(
+    rows, prices_for_model=lambda model: {"input": 3.0, "output": 15.0}
+)
 print(summary)  # {"total": ..., "priced": True, "unpriced_models": 0}
 ```
 

@@ -11,14 +11,19 @@ Run:
 
 from __future__ import annotations
 
+import asyncio
 import tempfile
 from pathlib import Path
 
+from novakit.agent import Agent, AgentConfig, AgentOptions
 from novakit.skills import (
     SkillCatalog,
     load_skill_document,
+    make_skill_tools,
     scan_skills_dir,
 )
+from novakit.testing import ScriptedProvider, Turn
+from novakit.tools import ToolRegistry
 
 
 def _write_skill(
@@ -96,6 +101,39 @@ def main() -> None:
         print(f"  PLAN is plan: {catalog.get('PLAN') is catalog.get('plan')}")
         print(f"  missing -> {catalog.get('missing')}")
         print(f"catalog list: {[s.name for s in catalog.list()]}")
+
+        # Call SDK: official model wiring, copy as-is. The factory builds
+        # list_skills/load_skill tools over the catalog; registering them
+        # makes the default format_available_skills prompt text true.
+        asyncio.run(show_tool_wiring(root))
+
+
+async def show_tool_wiring(skills_root: Path) -> None:
+    """Drive list_skills then load_skill through a scripted model turn."""
+    print("agent tool wiring: list_skills -> load_skill -> answer")
+    catalog = SkillCatalog()
+    catalog.replace(scan_skills_dir(skills_root))
+    registry = ToolRegistry()
+    for func in make_skill_tools(catalog):
+        registry.register(func)
+    provider = ScriptedProvider(
+        [
+            Turn.tool_call("list_skills", {}),
+            Turn.tool_call("load_skill", {"name": "review"}),
+            Turn.text("Ready to review."),
+        ]
+    )
+    agent = Agent(
+        AgentConfig(model="demo", max_iterations=5),
+        provider,
+        options=AgentOptions(tools=registry),
+    )
+    async for event, _data in agent.chat_stream("what skills exist? load review"):
+        print(f"  event: {event.name}")
+    for message in await agent.session.get_messages():
+        if message.role == "tool":
+            print(f"  tool result: {message.content[:120]}")
+    print("  (register make_skill_tools output on your ToolRegistry: done)")
 
 
 if __name__ == "__main__":

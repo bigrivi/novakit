@@ -2,6 +2,14 @@
 LLM module.
 """
 
+from novakit.llm.factory import (
+    PROVIDER_ALIASES,
+    SUPPORTED_PROVIDERS,
+    ProviderConfigError,
+    ProviderFactory,
+    create_provider,
+    normalize_provider_name,
+)
 from novakit.llm.faker import FakerLLMProvider
 from novakit.llm.provider import (
     ChatEvent,
@@ -25,6 +33,8 @@ from novakit.llm.providers.openai_chat import OpenAIProvider
 from novakit.llm.providers.openai_responses import OpenAIResponsesProvider
 
 __all__ = [
+    "PROVIDER_ALIASES",
+    "SUPPORTED_PROVIDERS",
     "AnthropicProvider",
     "ChatEvent",
     "ChatStreamEvent",
@@ -36,6 +46,8 @@ __all__ = [
     "OllamaProvider",
     "OpenAIProvider",
     "OpenAIResponsesProvider",
+    "ProviderConfigError",
+    "ProviderFactory",
     "ReasoningDelta",
     "TextDelta",
     "ToolCall",
@@ -44,4 +56,6 @@ __all__ = [
     "ToolInputError",
     "ToolInputStart",
     "ToolResult",
+    "create_provider",
+    "normalize_provider_name",
 ]

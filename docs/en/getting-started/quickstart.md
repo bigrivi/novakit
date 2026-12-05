@@ -1,10 +1,59 @@
 # Quickstart
 
-This page runs a complete in-memory agent with no network, no files, and no
-database. It uses `FakerLLMProvider` from `novakit.llm`, which replays
-deterministic scripted turns for tests and examples.
+This page builds a real agent first, then shows the offline fallback. The real
+path needs a provider key in the environment (`OPENAI_API_KEY` below); the
+offline path needs nothing.
 
-## Minimal example
+## Real provider
+
+Build the provider yourself with `create_provider` — `api_key` and `base_url`
+are yours to define — then hand it to `Agent.from_model`. `run()` collects one
+request into a single `RunResult`:
+
+```python
+import asyncio
+import os
+from datetime import UTC, datetime
+
+from novakit import Agent
+from novakit.llm import create_provider
+from novakit.tools import tool
+
+
+@tool(description="Return the current UTC time in ISO 8601.")
+def current_time() -> str:
+    """Return the current UTC time."""
+    return datetime.now(UTC).isoformat()
+
+
+async def main() -> None:
+    # The provider is yours to define: where the key comes from and which
+    # endpoint to talk to (base_url is optional, for gateways/proxies).
+    api_key = os.environ["OPENAI_API_KEY"]
+    base_url = os.getenv("OPENAI_BASE_URL")
+    llm = create_provider("openai", api_key=api_key, base_url=base_url)
+    agent = Agent.from_model("gpt-4o-mini", llm=llm, tools=[current_time])
+    result = await agent.run("What time is it? Call current_time to find out.")
+    print(result.text)
+
+
+asyncio.run(main())
+```
+
+Prefer one line? `Agent.from_model("openai:gpt-4o-mini", tools=[current_time])`
+builds the provider from the `"provider:model"` prefix and `OPENAI_API_KEY`
+for you.
+
+See [Configuration](../guides/configuration.md) for the environment variables
+each provider reads. `examples/01_quickstart.py` is the fuller version: it
+registers the same tool, streams the first turn, and reuses the session for a
+follow-up.
+
+## Offline without a key
+
+No key or network? This runs a complete in-memory agent with no files and no
+database. It uses `FakerLLMProvider` from `novakit.llm`, which replays
+deterministic scripted turns for tests and examples:
 
 ```python
 import asyncio
@@ -47,6 +96,40 @@ What happens on `chat_stream("Hello")`:
   `reasoning_effort`); the remaining `AgentConfig` fields are host
   compatibility fields the core ignores. See
   [Configuration](../guides/configuration.md).
+
+## One-shot runs with `Agent.run()`
+
+Streaming frames is the full-control path. When one answer is enough, `run()`
+collects the same frames into a single `RunResult` — the turn loop is shared,
+not duplicated:
+
+```python
+result = await agent.run("Hello")
+print(result.text)          # final answer ("" when the model said nothing)
+print(result.session_id)    # reuse for a follow-up turn
+print(result.stop_reason)   # "completed" | "requires_input" | "stopped"
+                            # | "max_iterations" | "error"
+print(result.usage)         # RunUsage: per-turn token totals; a field is
+                            # None when no turn reported it (unknown, not zero)
+print(result.tool_calls)    # [ToolCallRecord(name, arguments, content, success)]
+print(result.cost)          # None unless price_lookup is given
+print(result.error)         # None on success, else ErrorInfo(reason, message)
+```
+
+`cost` needs a price table for `config.model` (keys `input`, `output`,
+`cache_read` from `novakit.pricing`); pass `price_lookup` only when you have
+one. `Conversation` keeps the session id across turns so callers do not have
+to:
+
+```python
+chat = agent.conversation()
+first = await chat.run("Hello")
+second = await chat.run("And then?")   # same session as first
+async for event, payload in chat.stream("Once more"):
+    ...
+```
+
+Like `chat_stream`, one request at a time per agent is the supported mode.
 
 ## Where to go next
 

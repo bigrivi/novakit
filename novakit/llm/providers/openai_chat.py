@@ -247,6 +247,8 @@ class OpenAIProvider(HttpProvider):
     )
     trace_label = "openai-chat"
 
+    provider_name: str = "openai"
+
     def __init__(
         self,
         api_key: str | None = None,

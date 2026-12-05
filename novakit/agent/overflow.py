@@ -9,6 +9,10 @@ Only the providers this runtime speaks to are covered. Each pattern is
 deliberately narrow: a false positive costs a pointless compaction plus a retry,
 and the resulting error names compaction as the cause, so a loose pattern is
 worse than a missing one.
+
+Known limitation: the built-in patterns only match English provider error
+text. Hosts whose providers localize rejection messages should pass their
+own patterns via ``extra_patterns`` / ``extra_non_overflow_patterns``.
 """
 
 from __future__ import annotations
@@ -60,6 +64,8 @@ def is_context_overflow(
     context_window: int | None = None,
     tokens_input: int | None = None,
     cache_read_tokens: int | None = None,
+    extra_patterns: tuple[re.Pattern[str], ...] = (),
+    extra_non_overflow_patterns: tuple[re.Pattern[str], ...] = (),
 ) -> bool:
     """Whether a turn failed or completed because the prompt did not fit.
 
@@ -70,6 +76,10 @@ def is_context_overflow(
         tokens_input: Prompt tokens the provider charged for the request.
         cache_read_tokens: Prompt tokens served from the provider's cache, which
             occupy the window just as much as freshly counted ones.
+        extra_patterns: Host-supplied overflow patterns (e.g. localized
+            provider messages); checked alongside the built-ins.
+        extra_non_overflow_patterns: Host-supplied exclusions, winning over
+            both built-in and extra overflow patterns.
 
     Returns:
         True when the request should be compacted and re-run.
@@ -80,9 +90,15 @@ def is_context_overflow(
     overflows - that would read a rate-limited or failed call as "too large".
     """
     if error_message:
-        if any(pattern.search(error_message) for pattern in NON_OVERFLOW_PATTERNS):
+        if any(
+            pattern.search(error_message)
+            for pattern in (*NON_OVERFLOW_PATTERNS, *extra_non_overflow_patterns)
+        ):
             return False
-        return any(pattern.search(error_message) for pattern in OVERFLOW_PATTERNS)
+        return any(
+            pattern.search(error_message)
+            for pattern in (*OVERFLOW_PATTERNS, *extra_patterns)
+        )
 
     # No error, yet more prompt tokens than the window can hold: the provider
     # accepted an oversized request instead of rejecting it.

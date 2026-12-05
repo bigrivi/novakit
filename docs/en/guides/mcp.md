@@ -39,18 +39,64 @@ sanitizes, qualifies, and deterministically allocates registry-safe names:
 ```python
 from novakit.mcp import allocate, qualify, sanitize
 
-print(sanitize("my tool!"))
+print(sanitize("my tool!", "tool"))
 print(qualify("server", "tool", prefix=True))
-taken: set[str] = set()
-print(allocate("server", "tool", taken, prefix=True))
+taken = {"edit"}
+print(allocate([("server", "tool")], reserved=taken))
 ```
 
 - `sanitize(part, fallback)` normalizes one name fragment.
-- `qualify(server, tool, prefix=True)` builds the `server__tool` base name.
-- `allocate(server, tool, taken, prefix=...)` returns a unique name, appending
-  a short hash when the base collides or exceeds `MAX_TOOL_NAME_LENGTH`;
-  repeated calls with the same inputs are deterministic. Collisions that
-  cannot be resolved raise `McpNamingError`.
+- `qualify(server, tool, prefix=True)` builds the `mcp__server__tool` base name.
+- `allocate(server_tools, reserved=(), *, unprefixed=())` maps each
+  `(server, tool)` pair to a unique name, appending a short hash when the base
+  collides or exceeds `MAX_TOOL_NAME_LENGTH`; repeated calls with the same
+  inputs are deterministic. Collisions that cannot be resolved raise
+  `McpNamingError`.
+
+## Bridging server tools into a registry
+
+`register_mcp_tools(registry, client, *, server_name, prefix=True)` registers
+every `list_tools` entry in one call and returns the public names:
+
+```python
+from novakit.mcp import register_mcp_tools
+from novakit.tools import ToolRegistry
+
+registry = ToolRegistry()
+public_names = await register_mcp_tools(registry, client, server_name="my-server")
+print(public_names)  # ['mcp__my-server__echo', ...]
+print(await registry.call(public_names[0], text="hello"))
+```
+
+- Names come from `allocate`, so pre-existing registry tools are never
+  shadowed and colliding server tools still resolve deterministically.
+- Every bridged tool registers with `from_mcp=True` and `read_only=False`: a
+  server's side effects are unknown, so the host must treat them as writes.
+- Tool failures (`isError`) and protocol errors (`McpError`) surface as
+  failed `ToolResult`s rather than raising out of the call.
+
+## Limiting the server's environment
+
+A stdio server inherits the whole parent environment by default, which can
+leak secrets such as API keys. Whitelist what it may see:
+
+```python
+transport = create_transport(
+    {
+        "command": "my-mcp-server",
+        "inherit_env": False,
+        "env_allow": ["PATH", "HOME"],
+        "env": {"MY_SERVER_MODE": "safe"},
+    }
+)
+```
+
+- `inherit_env` (default `True`) toggles inheritance; `env_allow` keeps only
+  the named variables. Either key builds an `EnvPolicy`; without both, the
+  child gets `{**os.environ, **env}` exactly as before.
+- Explicit `env` entries always win over the policy.
+- The same `EnvPolicy` is available to `run_process` via
+  `novakit.tasks.EnvPolicy` when host-spawned commands need the same guard.
 
 `ToolRegistry` marks tools arriving from MCP with `from_mcp=True`, which
 changes how the call is gated (resolved by name alone) without changing
@@ -65,3 +111,4 @@ whether it runs.
 ::: novakit.mcp.HttpTransport
 ::: novakit.mcp.create_transport
 ::: novakit.mcp.allocate
+::: novakit.mcp.register_mcp_tools

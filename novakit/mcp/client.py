@@ -1,12 +1,29 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from novakit.mcp.transport import McpTransport
 from novakit.version import __version__
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ToolCallResult:
+    """Structured outcome of a ``tools/call`` request.
+
+    Attributes:
+        content: Raw content blocks as returned by the server.
+        is_error: Value of the server's ``isError`` flag (default ``False``).
+        text: ``content`` flattened to plain text, same as :meth:`McpClient.call_tool`
+            returns.
+    """
+
+    content: list[dict[str, Any]]
+    is_error: bool
+    text: str
 
 
 class McpClient:
@@ -52,11 +69,40 @@ class McpClient:
         return result
 
     async def list_tools(self) -> list[dict[str, Any]]:
-        result = await self._transport.send_request("tools/list")
-        self._tools = result.get("tools", [])
+        tools: list[dict[str, Any]] = []
+        cursor: str | None = None
+        while True:
+            params = {"cursor": cursor} if cursor is not None else None
+            result = await self._transport.send_request("tools/list", params)
+            tools.extend(result.get("tools", []))
+            cursor = result.get("nextCursor")
+            if not cursor:
+                break
+        self._tools = tools
         return self._tools
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> str:
+        """Call a tool and return its content flattened to plain text.
+
+        Note: a tool-reported failure (``isError: true``) is intentionally
+        not raised here; the text is returned as-is. Use
+        :meth:`call_tool_result` to inspect ``is_error``.
+        """
+        return (await self.call_tool_result(name, arguments)).text
+
+    async def call_tool_result(
+        self, name: str, arguments: dict[str, Any]
+    ) -> ToolCallResult:
+        """Call a tool and return the structured result including ``is_error``.
+
+        Args:
+            name: Tool name as reported by ``list_tools``.
+            arguments: Tool arguments.
+
+        Returns:
+            The content blocks, the server's ``isError`` flag, and the
+            flattened text.
+        """
         result = await self._transport.send_request(
             "tools/call",
             {
@@ -65,7 +111,11 @@ class McpClient:
             },
         )
         content = result.get("content", [])
-        return self._format_content(content)
+        return ToolCallResult(
+            content=content,
+            is_error=bool(result.get("isError", False)),
+            text=self._format_content(content),
+        )
 
     def _format_content(self, content: list[dict]) -> str:
         parts = []

@@ -21,6 +21,11 @@ agent = Agent(
 需要显式持有实例时，通过 `AgentOptions(session=...)` 传入会话；
 否则 `Agent` 会为你创建一个。两种方式下数据都保留在进程内存中。
 
+按 id 恢复会话时，`AgentOptions(missing_session=...)` 决定未知会话 id
+的含义：`"create"`（默认值）新建一个会话，`"error"` 则抛出
+`SessionNotFoundError`。`Agent.create(...)` 接受同样的
+`missing_session` 关键字。
+
 ## 注入自己的持久化
 
 实现 `SessionProtocol`（`novakit/session/protocol.py`）并注入：
@@ -68,3 +73,4 @@ pending = NewMessage(session_id=session_id, role="user", content="Hello")
 ::: novakit.session.Message
 ::: novakit.session.NewMessage
 ::: novakit.session.SessionContext
+::: novakit.session.SessionNotFoundError

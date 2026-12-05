@@ -76,11 +76,14 @@ class _OllamaStreamParser(StreamParser):
                         name=self._tool_calls[index]["name"],
                     )
                 if func.get("arguments"):
+                    args = func["arguments"]
                     try:
-                        existing = json.loads(
-                            self._tool_calls[index]["arguments"] or "{}"
-                        )
-                        args = func["arguments"]
+                        try:
+                            existing = json.loads(
+                                self._tool_calls[index]["arguments"] or "{}"
+                            )
+                        except (json.JSONDecodeError, TypeError):
+                            existing = {}
                         if isinstance(args, str):
                             existing.update(json.loads(args))
                         else:
@@ -139,6 +142,8 @@ class OllamaProvider(HttpProvider):
         connector_kwargs={},
     )
     trace_label = "ollama"
+
+    provider_name: str = "ollama"
 
     def __init__(
         self,

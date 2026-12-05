@@ -27,6 +27,8 @@ dependencies = [
 
 [project.optional-dependencies]
 images = ["pillow"]
+# No extra dependencies: the JSON-RPC implementation is built in; installing
+# this extra only enables the novakit.mcp namespace.
 mcp = []
 dev = [
     "mypy>=1.11",

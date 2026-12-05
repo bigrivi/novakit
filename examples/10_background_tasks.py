@@ -17,8 +17,11 @@ Run:
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Mapping
 
+from novakit.agent import Agent, AgentConfig, AgentOptions
+from novakit.session import InMemorySession
 from novakit.tasks import (
     BackgroundTaskManager,
     TaskExecutionContext,
@@ -26,7 +29,10 @@ from novakit.tasks import (
     TaskExecutor,
     TaskLimitError,
     TaskRecord,
+    make_task_tools,
 )
+from novakit.testing import ScriptedProvider, Turn
+from novakit.tools import ToolRegistry
 
 
 class EchoExecutor(TaskExecutor):
@@ -286,6 +292,56 @@ async def show_retention() -> None:
     await manager.shutdown()
 
 
+async def show_model_driven_tasks() -> None:
+    """Let the model submit and poll a task through make_task_tools."""
+    print("- model-driven: ScriptedProvider calls task_submit then task_wait")
+    print("  (official wiring, copy as-is: manager + make_task_tools)")
+    manager = BackgroundTaskManager()
+    manager.register_executor(EchoExecutor())
+    registry = ToolRegistry()
+    for func in make_task_tools(manager):
+        registry.register(func)
+    sessions = InMemorySession()
+    submitter = Agent(
+        AgentConfig(model="demo", max_iterations=4),
+        ScriptedProvider(
+            [
+                Turn.tool_call(
+                    "task_submit", {"kind": "echo", "arguments": {"text": "hi"}}
+                ),
+                Turn.text("submitted"),
+            ]
+        ),
+        options=AgentOptions(tools=registry, session=sessions),
+    )
+    async for _ in submitter.chat_stream("run an echo task"):
+        pass
+    tool_texts = [
+        message.content
+        for message in await submitter.session.get_messages()
+        if message.role == "tool"
+    ]
+    print(f"  submit result: {tool_texts[0][:160]}")
+    task_id = json.loads(tool_texts[0].split("\n", 1)[1])["task_id"]
+    current = sessions.get_current_session()
+    waiter = Agent(
+        AgentConfig(model="demo", max_iterations=4),
+        ScriptedProvider(
+            [Turn.tool_call("task_wait", {"task_id": task_id}), Turn.text("done")]
+        ),
+        options=AgentOptions(tools=registry, session=sessions),
+    )
+    async for _ in waiter.chat_stream("is it done?", session_id=current.id):
+        pass
+    waited = [
+        message.content
+        for message in await waiter.session.get_messages()
+        if message.role == "tool"
+    ]
+    print(f"  wait result: {waited[-1][:160]}")
+    await manager.shutdown()
+
+
 async def main() -> None:
     """Demo background tasks: configure, run, then observe the results."""
     print("== 10 background tasks ==")
@@ -294,6 +350,7 @@ async def main() -> None:
     await show_concurrency_and_pool()
     await show_quota_timeout_cancel()
     await show_retention()
+    await show_model_driven_tasks()
     print("10 background tasks: done")
 
 

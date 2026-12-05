@@ -342,6 +342,11 @@ ChatStreamEvent = (
 class LLMProvider(ABC):
     """LLM provider interface."""
 
+    #: Config-facing name of this provider (``"openai"``, ``"anthropic"``,
+    #: ...). Empty for custom providers, which keep prior behavior: the agent
+    #: falls back to the explicit config value.
+    provider_name: str = ""
+
     @abstractmethod
     async def chat(
         self,

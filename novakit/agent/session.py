@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 
 from novakit.agent.config import CoreConfig
 from novakit.agent.llm_stream import TurnOutcome, TurnStreamReader
 from novakit.agent.overflow import is_context_overflow
 from novakit.agent.state import TurnState
-from novakit.session.models import SessionContext
+from novakit.session.models import SessionContext, SessionNotFoundError
 from novakit.session.protocol import SessionProtocol
 
 log = logging.getLogger(__name__)
@@ -89,6 +89,7 @@ class AgentSessionContext:
     compaction: CompactorState | None
     agent_key: str
     storage: SessionRouteStorage | None = None
+    missing_session: Literal["create", "error"] = "create"
 
 
 class AgentSession:
@@ -242,6 +243,8 @@ class AgentSession:
             The active session context.
 
         Raises:
+            SessionNotFoundError: If an explicit id is unknown and the
+                context requires existing sessions.
             RuntimeError: If the session disappears while loading or creating.
         """
         if session_id and await self.ctx.session.load_session(session_id):
@@ -250,6 +253,10 @@ class AgentSession:
                 raise RuntimeError("session vanished while loading")
             log.info("[Session %s] Reused", session_id)
             return current
+        if session_id:
+            if self.ctx.missing_session == "error":
+                raise SessionNotFoundError(session_id)
+            log.warning("[Session %s] not found; creating a new session", session_id)
         await self.ctx.session.create_session(
             persist=True,
             first_message=user_input,

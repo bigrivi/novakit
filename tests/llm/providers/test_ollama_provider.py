@@ -285,10 +285,6 @@ def test_feed_tool_call_non_object_arguments_replace_state() -> None:
     assert events[0].arguments == "42"
 
 
-@pytest.mark.xfail(
-    reason="Ollama parser references args before assignment after corrupt state",
-    strict=True,
-)
 def test_feed_tool_call_recovers_after_corrupt_stored_arguments() -> None:
     parser = _provider()._new_parser("llama3")
     acc = _acc()

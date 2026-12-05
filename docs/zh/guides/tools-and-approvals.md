@@ -32,6 +32,53 @@ registry.register(add)
 标志，但 `get_schema()` 不会把它暴露给模型。`codemode` 只是模型可见性，
 不是执行授权。
 
+## 编写工具
+
+省略 `parameters=`，`@tool` 装饰器会从类型注解和 Google 风格 `Args:`
+描述中推断面向模型的 schema：
+
+| 注解 | Schema |
+| --- | --- |
+| `str` / `int` / `float` / `bool` | `string` / `integer` / `number` / `boolean` |
+| `list[T]` | `array`，`items` 一并推断 |
+| `dict[str, T]` | `object`，`additionalProperties` 一并推断 |
+| `X \| None` / `Optional[X]` | 推断出的 schema，可为空 |
+| `Literal[...]` / `Enum` | 取值列表的 `enum` |
+| `Annotated[T, "说明"]` | 推断出的 schema，外加 `description` |
+
+- 有默认值的参数为可选，其余为 `required`。
+- 无注解的参数宽容地按 `{"type": "string"}` 暴露。
+- `turn_context` 与 `session_id` 永不进入 schema：运行时按参数名注入
+  （`session_id` 保留其参数名，与 `turn_context` 一致）。
+- 显式 `parameters=` 永远优先，`register_direct` 永不推断。
+- 不支持的注解，或在 `from __future__ import annotations` 下无法解析
+  的注解，会在装饰时直接抛 `ToolDefinitionError`（从 `novakit.tools`
+  导出），让错误定义快速失败，而不是泄漏给模型。
+
+`ToolInvoker.execute` 在函数运行前完成校验：
+
+- 缺少 required 参数时直接失败，
+  `content="Missing required argument(s): <names>"`，不会走到 `TypeError`。
+- 没有 `**kwargs` 的函数，多传的未知参数会被忽略（有 `**kwargs` 则保留），
+  不会抛 `TypeError`。
+
+在注册时限定执行时间与审批：
+
+```python
+@tool(description="Sleep, then answer.", timeout=0.05)
+async def slow() -> str: ...
+
+
+@tool(description="Deploy the demo app.", requires_approval=True)
+def deploy(env: str = "prod") -> str: ...
+```
+
+- `timeout=` 会让超时的调用以 `content="Tool timed out after {timeout}s"`
+  失败；取消语义不受影响，终态配对保持完整。
+- `requires_approval=True`（`register_direct` 同理）在注册时绑定通用的
+  `ApprovalRequiredBehavior`，除非之后显式 `set_behavior`（显式永远优先）。
+  没有审批管理器时，调用走既有的无 manager 拒绝路径。
+
 ## ToolBehavior
 
 用 `set_behavior` 为每个工具绑定横切逻辑：
@@ -56,6 +103,7 @@ print(registry.behavior_for("add"))
 ```python
 from novakit.events import AgentEvent
 
+
 async def on_event(event, payload):
     if event is AgentEvent.APPROVAL_REQUIRED:
         agent.resolve_approval(payload["request_id"], True)
@@ -78,6 +126,33 @@ options = AgentOptions(ports=AgentPorts(approval=my_approval_manager))
 
 `ApprovalManager` 与 `InMemoryApprovalManager` 位于
 `novakit/tools/approval.py`；`AgentPorts` 位于 `novakit/agent/ports.py`。
+
+### 程序化审批回调
+
+非交互式宿主可在 `AgentOptions` 中传入 `approval_handler`，
+而不必在事件流上应答 `APPROVAL_REQUIRED`：
+
+```python
+from novakit import AgentOptions
+from novakit.agent import ApprovalRequest
+
+
+async def approve(request: ApprovalRequest) -> bool:
+    return request.tool_name != "shell"
+
+
+options = AgentOptions(approval_handler=approve)
+```
+
+该回调在 `APPROVAL_REQUIRED` 总线事件发出后作为后台任务运行，
+事件负载仍是原始 dict（形状不变），因此与 UI 订阅者可并存。
+`ApprovalRequest` 携带 `id`、`tool_call_id`（对应 `toolCallId`）、
+`tool_name`（对应 `toolName`）、`command`（默认 `""`），
+以及原始负载 `data`（`to_dict()` 返回拷贝；
+`from_dict()` 在 `id` 缺失或为空时抛 `ValueError`）。
+回调的裁决会 resolve 待审批请求：与手动 `resolve_approval` 竞速时
+先到者为准（manager 会丢弃已答复的请求，后到者是无害的 no-op），
+回调抛错时拒绝请求（fail-closed），回调被取消时透传且不做裁决。
 
 ## 终态配对与防护栏
 
@@ -113,7 +188,10 @@ guardrails = ToolGuardrails(read_tools=frozenset({"read", "search"}))
 
 ::: novakit.tools.ToolRegistry
 ::: novakit.tools.tool
+::: novakit.tools.ToolDefinitionError
 ::: novakit.tools.ToolBehavior
 ::: novakit.tools.DefaultToolBehavior
+::: novakit.tools.ApprovalRequiredBehavior
 ::: novakit.tools.ApprovalManager
+::: novakit.tools.ApprovalRequest
 ::: novakit.tools.InMemoryApprovalManager

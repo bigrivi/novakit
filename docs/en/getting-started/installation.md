@@ -21,14 +21,18 @@ Defined in `pyproject.toml` under `[project.optional-dependencies]`:
 
 | Extra    | Installs             | What it enables |
 | -------- | -------------------- | --------------- |
-| `images` | `pillow`             | Image handling helpers in `novakit.llm` |
-| `mcp`    | (no extra runtime deps) | `novakit.mcp` client, stdio/HTTP transports, tool-name allocation |
+| `images` | `Pillow`             | Image handling helpers in `novakit.llm` |
+| `mcp`    | (none — `[]`)        | The `novakit.mcp` namespace: client, stdio/HTTP transports, tool-name allocation. The JSON-RPC implementation is built in; installing the extra only enables the namespace |
 
 ```bash
 pip install "novakit[images]"
 pip install "novakit[mcp]"
 pip install "novakit[images,mcp]"
 ```
+
+`novakit` depends on `tiktoken` for OpenAI token estimates. The first
+`tiktoken` use downloads a BPE encoding file (cached afterwards); where the
+network is unavailable it falls back to character-based estimation.
 
 There is no `docs` extra in the current `pyproject.toml`; documentation
 tooling (MkDocs, `mkdocstrings`) is a docs-infrastructure concern handled by

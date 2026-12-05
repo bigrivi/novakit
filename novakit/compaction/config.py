@@ -18,6 +18,8 @@ class CompactionConfig:
         summary_keep_tokens: Target size of the recent history kept verbatim.
         max_consecutive_failures: Breaker limit for summary attempts; <= 0 means
             no limit.
+        context_window_override: Explicit context window in tokens; None means
+            resolve from the model id via the resolver.
     """
 
     output_reserve_tokens: int = 16000
@@ -27,6 +29,7 @@ class CompactionConfig:
     snip_preserve_last_n_messages: int = 12
     summary_keep_tokens: int = 20000
     max_consecutive_failures: int = 3
+    context_window_override: int | None = None
 
 
 __all__ = ["CompactionConfig"]

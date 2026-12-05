@@ -193,7 +193,11 @@ def estimate_context_tokens(
 
 
 def get_context_limit(
-    model: str, provider: str, resolver: TokenResolver | None = None
+    model: str,
+    provider: str,
+    resolver: TokenResolver | None = None,
+    *,
+    config: CompactionConfig | None = None,
 ) -> int:
     """The context window to plan against, as the provider states it.
 
@@ -204,10 +208,14 @@ def get_context_limit(
         model: Model id to look up.
         provider: Provider the model runs on.
         resolver: Limit source to use; the bundled default when None.
+        config: When its ``context_window_override`` is set, that value wins
+            over the resolver; None (the default) leaves behavior unchanged.
 
     Returns:
         Context window in tokens.
     """
+    if config is not None and config.context_window_override is not None:
+        return config.context_window_override
     return _use_resolver(resolver).context_limit(model, provider)
 
 
@@ -489,7 +497,7 @@ def evaluate_compaction(
         The compaction decision with split point and token counts.
     """
     cfg = config or CompactionConfig()
-    model_max_tokens = get_context_limit(model, provider, resolver)
+    model_max_tokens = get_context_limit(model, provider, resolver, config=cfg)
 
     if not messages:
         return CompactionPlan(session_id, model_max_tokens, 0, 0, False)

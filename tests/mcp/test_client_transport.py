@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock
 import aiohttp
 import pytest
 
-from novakit.mcp.client import McpClient
+from novakit.mcp.client import McpClient, ToolCallResult
 from novakit.mcp.transport import (
     HttpTransport,
     McpError,
@@ -267,3 +267,256 @@ async def test_client_formats_content(
     mock_transport.send_request.return_value = {"content": content}
     client = McpClient("name", mock_transport)
     assert await client.call_tool("tool", {}) == expected
+
+
+@pytest.mark.asyncio
+async def test_stdio_eof_fails_pending_and_rejects_new_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B8-1: peer exit must fail pending requests instead of hanging to timeout."""
+    transport = StdioTransport("missing")
+    loop = asyncio.get_running_loop()
+    pending: asyncio.Future = loop.create_future()
+    settled: asyncio.Future = loop.create_future()
+    settled.set_result({"id": "done", "result": {}})
+    transport._pending["1"] = pending
+    transport._pending["done"] = settled
+
+    class Lines:
+        async def readline(self) -> bytes:
+            return b""
+
+    monkeypatch.setattr(transport, "_stdout", lambda: Lines())
+    await transport._read_stdout()
+
+    with pytest.raises(ConnectionError, match="exited"):
+        await asyncio.wait_for(asyncio.ensure_future(pending), timeout=2)
+    assert settled.result() == {"id": "done", "result": {}}
+    with pytest.raises(ConnectionError, match="exited"):
+        await transport.send_request("ping")
+
+
+@pytest.mark.asyncio
+async def test_stdio_close_fails_pending() -> None:
+    """B8-1: close() must not leave in-flight requests hanging either."""
+    transport = StdioTransport("missing")
+    pending: asyncio.Future = asyncio.get_running_loop().create_future()
+    transport._pending["1"] = pending
+    await transport.close()
+    with pytest.raises(ConnectionError, match="closed"):
+        await asyncio.wait_for(asyncio.ensure_future(pending), timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_call_tool_result_reports_is_error(
+    mock_transport: AsyncMock,
+) -> None:
+    """B8-2: structured result exposes isError; call_tool behavior unchanged."""
+    mock_transport.send_request.return_value = {
+        "content": [{"type": "text", "text": "boom"}],
+        "isError": True,
+    }
+    client = McpClient("name", mock_transport)
+    result = await client.call_tool_result("tool", {})
+    assert isinstance(result, ToolCallResult)
+    assert result.is_error is True
+    assert result.content == [{"type": "text", "text": "boom"}]
+    assert result.text == "boom"
+    assert await client.call_tool("tool", {}) == "boom"
+
+    mock_transport.send_request.return_value = {
+        "content": [{"type": "text", "text": "ok"}]
+    }
+    clean = await client.call_tool_result("tool", {})
+    assert clean.is_error is False
+    assert clean.text == "ok"
+
+
+@pytest.mark.asyncio
+async def test_list_tools_follows_next_cursor(mock_transport: AsyncMock) -> None:
+    """B8-3: tools/list must loop through pages until nextCursor is gone."""
+    mock_transport.send_request.side_effect = [
+        {"tools": [{"name": "a"}], "nextCursor": "c1"},
+        {"tools": [{"name": "b"}], "nextCursor": "c2"},
+        {"tools": [{"name": "c"}]},
+    ]
+    client = McpClient("name", mock_transport)
+    assert [t["name"] for t in await client.list_tools()] == ["a", "b", "c"]
+    calls = mock_transport.send_request.await_args_list
+    assert calls[0].args == ("tools/list", None)
+    assert calls[1].args == ("tools/list", {"cursor": "c1"})
+    assert calls[2].args == ("tools/list", {"cursor": "c2"})
+
+
+@pytest.mark.asyncio
+async def test_stdio_answers_server_initiated_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B8-4: ping with falsy id 0 is answered; a failed write drops the reply."""
+    transport = StdioTransport("missing")
+    written: list[bytes] = []
+
+    class FakeStdin:
+        def write(self, data: bytes) -> None:
+            if b"poke" in data:
+                raise BrokenPipeError("server gone")
+            written.append(data)
+
+        async def drain(self) -> None:
+            return None
+
+    class Lines:
+        def __init__(self) -> None:
+            self.items = iter(
+                [
+                    json.dumps({"jsonrpc": "2.0", "id": 0, "method": "ping"}).encode()
+                    + b"\n",
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": "r2", "method": "custom/poke"}
+                    ).encode()
+                    + b"\n",
+                    b"",
+                ]
+            )
+
+        async def readline(self) -> bytes:
+            return next(self.items)
+
+    monkeypatch.setattr(transport, "_stdin", lambda: FakeStdin())
+    monkeypatch.setattr(transport, "_stdout", lambda: Lines())
+    await transport._read_stdout()
+    replies = [json.loads(item.decode()) for item in written]
+    assert {"jsonrpc": "2.0", "id": 0, "result": {}} in replies
+    assert [r for r in replies if r.get("id") == "r2"] == []
+
+
+@pytest.mark.asyncio
+async def test_stdio_answers_unknown_server_method(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B8-4: non-ping inbound requests get -32601 method-not-found."""
+    transport = StdioTransport("missing")
+    written: list[bytes] = []
+
+    class FakeStdin:
+        def write(self, data: bytes) -> None:
+            written.append(data)
+
+        async def drain(self) -> None:
+            return None
+
+    class Lines:
+        def __init__(self) -> None:
+            self.items = iter(
+                [
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": "r9", "method": "tools/list"}
+                    ).encode()
+                    + b"\n",
+                    b"",
+                ]
+            )
+
+        async def readline(self) -> bytes:
+            return next(self.items)
+
+    monkeypatch.setattr(transport, "_stdin", lambda: FakeStdin())
+    monkeypatch.setattr(transport, "_stdout", lambda: Lines())
+    await transport._read_stdout()
+    assert [json.loads(item.decode()) for item in written] == [
+        {
+            "jsonrpc": "2.0",
+            "id": "r9",
+            "error": {"code": -32601, "message": "Method not found: tools/list"},
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_stdio_drops_server_reply_when_not_connected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B8-4: no stdin (never connected) must not crash the reader loop."""
+    transport = StdioTransport("missing")
+
+    class Lines:
+        def __init__(self) -> None:
+            self.items = iter(
+                [
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": "r1", "method": "ping"}
+                    ).encode()
+                    + b"\n",
+                    b"",
+                ]
+            )
+
+        async def readline(self) -> bytes:
+            return next(self.items)
+
+    monkeypatch.setattr(transport, "_stdout", lambda: Lines())
+    await transport._read_stdout()  # real _stdin raises RuntimeError; swallowed
+
+
+def test_stdio_request_timeout_is_configurable() -> None:
+    """B8-5: timeout knob exists, defaults to 120, wired via create_transport."""
+    assert StdioTransport("cmd")._timeout == 120
+    assert StdioTransport("cmd", timeout=7)._timeout == 7
+    via_config = create_transport({"command": "cmd", "timeout": 7})
+    assert isinstance(via_config, StdioTransport)
+    assert via_config._timeout == 7
+    legacy = create_transport({"command": "cmd", "args": ["a"], "env": {"K": "V"}})
+    assert isinstance(legacy, StdioTransport)
+    assert legacy._timeout == 120
+
+
+@pytest.mark.asyncio
+async def test_stdio_send_request_honors_configured_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B8-5: the configured timeout actually bounds send_request (was 120s)."""
+    transport = StdioTransport("cmd", timeout=0.05)
+
+    class FakeStdin:
+        def write(self, data: bytes) -> None:
+            return None
+
+        async def drain(self) -> None:
+            return None
+
+    monkeypatch.setattr(transport, "_stdin", lambda: FakeStdin())
+    with pytest.raises(TimeoutError):
+        await transport.send_request("ping")
+
+
+@pytest.mark.asyncio
+async def test_stdio_response_with_falsy_id_resolves_pending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B8-6: numeric id 0 must match a pending request (not a notification)."""
+    transport = StdioTransport("missing")
+    pending: asyncio.Future = asyncio.get_running_loop().create_future()
+    transport._pending[0] = pending  # type: ignore[assignment]
+
+    class Lines:
+        def __init__(self) -> None:
+            self.items = iter(
+                [
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": 0, "result": {"ok": True}}
+                    ).encode()
+                    + b"\n",
+                    b"",
+                ]
+            )
+
+        async def readline(self) -> bytes:
+            return next(self.items)
+
+    monkeypatch.setattr(transport, "_stdout", lambda: Lines())
+    await transport._read_stdout()
+    assert await asyncio.wait_for(asyncio.ensure_future(pending), timeout=2) == {
+        "jsonrpc": "2.0",
+        "id": 0,
+        "result": {"ok": True},
+    }

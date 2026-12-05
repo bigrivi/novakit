@@ -1,12 +1,13 @@
 """Agent runtime primitives shared by hosts and standalone novakit users."""
 
 from novakit.agent.compaction import CompactionError
-from novakit.agent.config import AgentConfig, CoreConfig
+from novakit.agent.config import AgentConfig, CoreAgentConfig, CoreConfig
 from novakit.agent.core import (
     Agent,
     AgentOptions,
     AgentRuntimeDependencies,
     ChatOptions,
+    MissingProviderError,
     PreparedRequest,
 )
 from novakit.agent.llm_stream import EventData, TurnOutcome, TurnStreamReader
@@ -22,6 +23,13 @@ from novakit.agent.overflow import (
 )
 from novakit.agent.ports import AgentPorts
 from novakit.agent.protocol import ChatAgent, InterruptibleAgent
+from novakit.agent.run_result import (
+    Conversation,
+    ErrorInfo,
+    RunResult,
+    RunUsage,
+    ToolCallRecord,
+)
 from novakit.agent.session import AgentSession, AgentSessionContext
 from novakit.agent.state import TurnState
 from novakit.agent.title import (
@@ -44,6 +52,7 @@ from novakit.agent.tool_invoker import (
     has_parsable_arguments,
     parse_tool_arguments,
 )
+from novakit.tools.approval import ApprovalRequest
 
 __all__ = [
     "MAX_TITLE_LENGTH",
@@ -59,15 +68,23 @@ __all__ = [
     "AgentRuntimeDependencies",
     "AgentSession",
     "AgentSessionContext",
+    "ApprovalRequest",
     "ChatAgent",
     "ChatOptions",
     "CompactionError",
+    "Conversation",
+    "CoreAgentConfig",
     "CoreConfig",
+    "ErrorInfo",
     "EventData",
     "GuardrailAction",
     "GuardrailObservation",
     "InterruptibleAgent",
+    "MissingProviderError",
     "PreparedRequest",
+    "RunResult",
+    "RunUsage",
+    "ToolCallRecord",
     "ToolGuardrails",
     "ToolInvoker",
     "ToolOutcome",

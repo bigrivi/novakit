@@ -22,6 +22,11 @@ Pass the session through `AgentOptions(session=...)` when you want to own the
 instance explicitly; otherwise the `Agent` creates one for you. Either way the
 data stays in process memory.
 
+When resuming by id, `AgentOptions(missing_session=...)` decides what an
+unknown session id means: `"create"` (the default) builds a new session,
+while `"error"` raises `SessionNotFoundError` instead. `Agent.create(...)`
+takes the same `missing_session` keyword.
+
 ## Injecting your own persistence
 
 Implement `SessionProtocol` (`novakit/session/protocol.py`) and inject it:
@@ -71,3 +76,4 @@ instead of copying rows by hand — see [Session fork](session-fork.md).
 ::: novakit.session.Message
 ::: novakit.session.NewMessage
 ::: novakit.session.SessionContext
+::: novakit.session.SessionNotFoundError

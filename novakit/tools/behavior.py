@@ -117,3 +117,55 @@ class DefaultToolBehavior:
             ctx: Invocation context with approval and session state.
         """
         return None
+
+
+class ApprovalRequiredBehavior(DefaultToolBehavior):
+    """Generic approval gate for tools registered with ``requires_approval``.
+
+    Unlike a hand-written behavior (see the ``ShellApproval`` example in
+    ``examples/08_approvals_and_guardrails.py``), this one is tool-agnostic:
+    it derives the command summary, rule, and family from the tool name, so
+    any tool can opt into approvals with one decorator flag.
+    """
+
+    def __init__(self, tool_name: str = "tool") -> None:
+        """Bind this gate to one tool name.
+
+        Args:
+            tool_name: Registry name used for the command summary, the
+                approval rule/family, and the no-manager request id.
+        """
+        self._tool_name = tool_name
+
+    async def before_execute(self, args: dict, ctx: TurnContext) -> PreExecutionCheck:
+        """Request approval through the turn's manager.
+
+        Args:
+            args: Normalized argument dict.
+            ctx: Invocation context with approval and session state.
+
+        Returns:
+            An allowing check when the grant is already remembered, else a
+            check carrying the approval request. Without a manager the
+            request cannot be answered, so the existing no-manager refusal
+            path is used (same shape as the hand-written example).
+        """
+        manager = ctx.approval_manager
+        if manager is None:
+            return PreExecutionCheck(
+                approval_request={"id": f"{self._tool_name}-no-manager"}
+            )
+        command = f"run {self._tool_name}"
+        request_id = manager.pre_request(
+            command=command,
+            description=f"approve running the {self._tool_name} tool",
+            session_id=ctx.session_id,
+            rule=self._tool_name,
+            family="tool",
+            tool_name=self._tool_name,
+        )
+        if not request_id:
+            return PreExecutionCheck()
+        return PreExecutionCheck(
+            approval_request={"id": request_id, "command": command}
+        )

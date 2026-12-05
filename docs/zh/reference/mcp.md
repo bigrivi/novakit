@@ -18,6 +18,19 @@ client_name=..., client_version=...)` 在 `initialize()` 时发送注入的
 `clientInfo` 身份，之后提供 `list_tools()` 和
 `call_tool(name, arguments)`。传输层失败时抛出 `McpError`。
 
+## 桥接到注册表
+
+::: novakit.mcp.register_mcp_tools
+::: novakit.mcp.ToolCallResult
+
+`register_mcp_tools(registry, client, *, server_name, prefix=True)`
+一次性注册 `list_tools` 的全部条目（命名经由 `allocate`），并返回公开
+名称——完整示例见 [MCP](../guides/mcp.md)。
+`McpClient.call_tool(name, arguments)` 把内容块拍平成纯文本；
+`call_tool_result(name, arguments)` 返回结构化的 `ToolCallResult`
+（`content`、`is_error`、`text`），调用方可自行检查服务端的
+`isError` 标记。
+
 ## 工具命名
 
 ::: novakit.mcp.allocate

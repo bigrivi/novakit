@@ -21,14 +21,17 @@ uv add novakit
 
 | 扩展       | 安装内容                | 启用的功能 |
 | -------- | -------------------- | --------------- |
-| `images` | `pillow`             | `novakit.llm` 中的图片处理辅助函数 |
-| `mcp`    | （无额外运行时依赖） | `novakit.mcp` 客户端、stdio/HTTP 传输、工具名分配 |
+| `images` | `Pillow`             | `novakit.llm` 中的图片处理辅助函数 |
+| `mcp`    | （无——`[]`） | `novakit.mcp` 命名空间：客户端、stdio/HTTP 传输、工具名分配。JSON-RPC 实现自带，安装该扩展只是启用命名空间 |
 
 ```bash
 pip install "novakit[images]"
 pip install "novakit[mcp]"
 pip install "novakit[images,mcp]"
 ```
+
+`novakit` 依赖 `tiktoken` 做 OpenAI token 估算。首次使用 `tiktoken`
+会下载 BPE 编码文件（之后缓存复用）；无网络时回退为按字符估算。
 
 当前 `pyproject.toml` 中没有 `docs` 扩展；文档工具链（MkDocs、`mkdocstrings`）
 属于文档基础设施，由基础设施通道处理，不是运行时依赖。

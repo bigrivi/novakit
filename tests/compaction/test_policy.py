@@ -245,6 +245,21 @@ def test_resolver_and_config_injection(
     assert get_context_limit("m", "p", resolver) == 1000
 
 
+def test_context_window_override_wins_over_resolver(
+    resolver: StubResolver,
+) -> None:
+    override = CompactionConfig(context_window_override=777000)
+
+    assert get_context_limit("m", "p", resolver, config=override) == 777000
+
+    messages = [make_message("user", "x" * 400, "u1", created=1000)]
+    plan = evaluate_compaction(
+        "s1", messages, None, "m", "p", config=override, resolver=resolver
+    )
+
+    assert plan.model_max_tokens == 777000
+
+
 def test_novakit_resolver_delegates_to_tokenizer() -> None:
     resolver: TokenResolver = NovakitTokenResolver()
     messages = [{"role": "user", "content": "hello"}]

@@ -286,10 +286,17 @@ class BackgroundTaskManager:
         Raises:
             KeyError: If no executor is registered for ``kind``.
             TaskLimitError: If the background quota is exhausted.
+            RuntimeError: If called without a running event loop.
         """
         executor = self._executors.get(kind)
         if executor is None:
             raise KeyError(f"No executor registered for task kind '{kind}'")
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            raise RuntimeError(
+                "submit() must be called from a running event loop"
+            ) from None
         self._evict_stale()
         # Quotas bound how much *detached* work a session can leave running.
         # A foreground command is not that: the model asked for its result in
@@ -334,17 +341,24 @@ class BackgroundTaskManager:
             ),
         )
         self._records[record.task_id] = record
-        completion_event = asyncio.Event()
-        self._completion_events[record.task_id] = completion_event
         # The pool is chosen here, once, and handed to _run. Reading
         # record.background there instead would be wrong: a foreground task
         # that detaches mid-flight must keep releasing the slot it took, not
         # start waiting on the other pool.
         pool = self._semaphore if background else self._foreground_semaphore
-        task = asyncio.create_task(
-            self._run(record, executor, dict(arguments), pool),
-            name=f"background_task_{kind}_{record.task_id}",
-        )
+        coro = self._run(record, executor, dict(arguments), pool)
+        try:
+            completion_event = asyncio.Event()
+            self._completion_events[record.task_id] = completion_event
+            task = asyncio.create_task(
+                coro,
+                name=f"background_task_{kind}_{record.task_id}",
+            )
+        except BaseException:
+            coro.close()
+            self._records.pop(record.task_id, None)
+            self._completion_events.pop(record.task_id, None)
+            raise
         self._tasks[record.task_id] = task
         self._notify(record)
         return self._snapshot(record)

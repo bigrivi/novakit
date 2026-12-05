@@ -11,11 +11,14 @@ Run:
 
 from __future__ import annotations
 
+import asyncio
 import tempfile
 from pathlib import Path
 
-from novakit.agent import AgentPorts
+from novakit.agent import Agent, AgentConfig, AgentOptions, AgentPorts
 from novakit.checkpoints import CheckpointStore
+from novakit.testing import ScriptedProvider, Turn
+from novakit.tools import ToolRegistry, tool
 
 
 def _begin(
@@ -108,6 +111,51 @@ def main() -> None:
         remaining = [s.checkpoint_id for s in store.list_checkpoints("s1")]
         print(f"checkpoints after discarding from msg-3: {remaining}")
         print(f"remaining session paths: {store.session_paths('s1')}")
+
+        # Call SDK: official model wiring, copy as-is. wrap_write_tool turns
+        # a plain write function into a checkpointing tool; begin_turn still
+        # comes from AgentPorts and the turn ends with clear_current_recorder.
+        asyncio.run(show_wrapped_tool(store, workspace))
+
+
+async def show_wrapped_tool(store: CheckpointStore, workspace: Path) -> None:
+    """Drive a wrapped write tool through a scripted model turn."""
+    print("agent tool wiring: wrapped write -> restore -> diff")
+    target = workspace / "wrapped.txt"
+    target.write_text("original\n", encoding="utf-8")
+
+    def write_file(path: str, text: str) -> str:
+        Path(path).write_text(text, encoding="utf-8")
+        return f"wrote {len(text)} chars to {path}"
+
+    registry = ToolRegistry()
+    registry.register(tool()(store.wrap_write_tool(write_file)))
+    provider = ScriptedProvider(
+        [
+            Turn.tool_call("write_file", {"path": str(target), "text": "edited\n"}),
+            Turn.text("done"),
+        ]
+    )
+    agent = Agent(
+        AgentConfig(model="demo", max_iterations=4),
+        provider,
+        options=AgentOptions(
+            tools=registry, ports=AgentPorts(begin_turn=store.begin_turn)
+        ),
+    )
+    async for _ in agent.chat_stream(
+        "update wrapped.txt", workspace_dir=str(workspace)
+    ):
+        pass
+    print(f"  after model write: {target.read_text(encoding='utf-8')!r}")
+    current = agent.session.get_current_session()
+    session_id = current.id if current is not None else ""
+    summaries = store.list_checkpoints(session_id)
+    report = store.restore_files(session_id, summaries[0].checkpoint_id)
+    print(
+        f"  restored={report.restored} content={target.read_text(encoding='utf-8')!r}"
+    )
+    store.clear_current_recorder()
 
 
 if __name__ == "__main__":

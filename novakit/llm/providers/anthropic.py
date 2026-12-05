@@ -552,6 +552,8 @@ class AnthropicProvider(HttpProvider):
     )
     trace_label = "anthropic"
 
+    provider_name: str = "anthropic"
+
     def __init__(
         self,
         api_key: str | None = None,

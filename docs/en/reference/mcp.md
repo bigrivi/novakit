@@ -18,6 +18,19 @@ client_name=..., client_version=...)` sends the injected `clientInfo`
 identity on `initialize()`, then offers `list_tools()` and
 `call_tool(name, arguments)`. Transport failures raise `McpError`.
 
+## Bridging into a registry
+
+::: novakit.mcp.register_mcp_tools
+::: novakit.mcp.ToolCallResult
+
+`register_mcp_tools(registry, client, *, server_name, prefix=True)`
+registers every `list_tools` entry in one call (names via `allocate`) and
+returns the public names — see [MCP](../guides/mcp.md) for the walkthrough.
+`McpClient.call_tool(name, arguments)` flattens content blocks to plain text;
+`call_tool_result(name, arguments)` returns the structured `ToolCallResult`
+(`content`, `is_error`, `text`) so callers can inspect the server's `isError`
+flag themselves.
+
 ## Tool naming
 
 ::: novakit.mcp.allocate

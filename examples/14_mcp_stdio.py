@@ -5,8 +5,8 @@ What you'll learn:
       ``StdioTransport``.
     * How ``McpClient`` runs ``initialize`` / ``list_tools`` / ``call_tool``,
       and what ``client_name`` / ``client_version`` the server sees.
-    * How ``allocate`` / ``qualify`` / ``sanitize`` resolve tool-name
-      collisions before registering server tools in a ``ToolRegistry``.
+    * How ``register_mcp_tools`` bridges server tools into a
+      ``ToolRegistry`` in one call (names still via ``allocate``).
 
 Run: ``python examples/14_mcp_stdio.py``
 """
@@ -28,6 +28,7 @@ from novakit.mcp import (
     allocate,
     create_transport,
     qualify,
+    register_mcp_tools,
     sanitize,
 )
 from novakit.tools import ToolRegistry
@@ -93,23 +94,13 @@ async def main() -> None:
             # allocate() de-duplicates clashing pairs and skips reserved names.
             print("allocated names:", names)
 
-            print("--- registry ---")
+            print("--- registry (register_mcp_tools) ---")
             registry = ToolRegistry()
-            for (server, tool), public in sorted(
-                names.items(), key=lambda item: item[1]
-            ):
-
-                async def _call(text: str = "", _tool: str = tool) -> str:
-                    return await client.call_tool(_tool, {"text": text})
-
-                registry.register_direct(
-                    public,
-                    f"MCP tool {server}/{tool}",
-                    _call,
-                    {"type": "object", "properties": {"text": {"type": "string"}}},
-                    from_mcp=True,
-                )
-            echo_name = names[("demo", "echo")]
+            public_names = await register_mcp_tools(
+                registry, client, server_name="demo"
+            )
+            print("registered:", public_names)
+            echo_name = qualify("demo", "echo")
             print("echo public name:", echo_name)
             entry = registry.get(echo_name)
             if entry is None:

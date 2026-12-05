@@ -14,13 +14,13 @@ from inspect import iscoroutinefunction
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from novakit.llm import (
-        ToolCall,
-        ToolInputDelta,
-        ToolInputEnd,
-        ToolInputError,
-        ToolInputStart,
-    )
+    # Aliased: the same short names now denote the typed views re-exported
+    # below, so the llm chunk types keep a private spelling up here.
+    from novakit.llm import ToolCall as _LlmToolCall
+    from novakit.llm import ToolInputDelta as _LlmToolInputDelta
+    from novakit.llm import ToolInputEnd as _LlmToolInputEnd
+    from novakit.llm import ToolInputError as _LlmToolInputError
+    from novakit.llm import ToolInputStart as _LlmToolInputStart
 
 log = logging.getLogger(__name__)
 
@@ -137,11 +137,11 @@ class EventBus:
         data: (
             dict[str, Any]
             | str
-            | ToolCall
-            | ToolInputStart
-            | ToolInputDelta
-            | ToolInputEnd
-            | ToolInputError
+            | _LlmToolCall
+            | _LlmToolInputStart
+            | _LlmToolInputDelta
+            | _LlmToolInputEnd
+            | _LlmToolInputError
             | None
         ) = None,
     ) -> None:
@@ -159,3 +159,55 @@ class EventBus:
                     handler(event, data)
             except Exception:
                 log.warning("event handler failed for %s", event, exc_info=True)
+
+
+from novakit.events.typed import (  # noqa: E402 (deferred: needs names above)
+    LIFECYCLE_EVENTS,
+    ApprovalHeartbeat,
+    ApprovalRequired,
+    ApprovalResult,
+    CompactionEvent,
+    Done,
+    Error,
+    RawEvent,
+    ReasoningDelta,
+    Retry,
+    SessionStarted,
+    TextDelta,
+    ToolCallEvent,
+    ToolInputDelta,
+    ToolInputEnd,
+    ToolInputError,
+    ToolInputStart,
+    ToolResultEvent,
+    TypedAgentEvent,
+    map_frame,
+)
+
+__all__ = [
+    "LIFECYCLE_EVENTS",
+    "AgentEvent",
+    "AgentEventFrame",
+    "ApprovalHeartbeat",
+    "ApprovalRequired",
+    "ApprovalResult",
+    "CompactionEvent",
+    "Done",
+    "Error",
+    "EventBus",
+    "RawEvent",
+    "ReasoningDelta",
+    "Retry",
+    "SessionStarted",
+    "TextDelta",
+    "ToolCallEvent",
+    "ToolInputDelta",
+    "ToolInputEnd",
+    "ToolInputError",
+    "ToolInputStart",
+    "ToolResultEvent",
+    "TypedAgentEvent",
+    "done_payload",
+    "error_payload",
+    "map_frame",
+]

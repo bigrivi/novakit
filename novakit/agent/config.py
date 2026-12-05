@@ -21,6 +21,26 @@ class CoreConfig(Protocol):
 
 
 @dataclass
+class CoreAgentConfig:
+    """Minimal standalone configuration satisfying :class:`CoreConfig`.
+
+    Use this when no host compatibility fields are needed: ``model`` is
+    required, ``provider`` defaults to ``""`` meaning "take it from the
+    LLM provider's ``provider_name``" (see :meth:`Agent.effective_provider
+    <novakit.agent.core.Agent.effective_provider>`).
+    """
+
+    # Model id the turn loop sends to the provider (e.g. "llama3.1").
+    model: str
+    # Provider key; "" falls back to the LLM provider's own name.
+    provider: str = ""
+    max_iterations: int = 100
+    # Reasoning level for this run. None means "whatever the model config
+    # declares", which is also what a provider that has no such concept gets.
+    reasoning_effort: str | None = None
+
+
+@dataclass
 class AgentConfig:
     """Tunable inputs for one agent run.
 
@@ -58,4 +78,4 @@ class AgentConfig:
     shell_read_only: bool = False
 
 
-__all__ = ["AgentConfig", "CoreConfig"]
+__all__ = ["AgentConfig", "CoreAgentConfig", "CoreConfig"]

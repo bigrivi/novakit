@@ -687,10 +687,6 @@ def test_done_completes_call_with_end_and_call() -> None:
     ]
 
 
-@pytest.mark.xfail(
-    reason="Done-only function calls lack the id populated by added events",
-    strict=True,
-)
 def test_done_without_added_event_uses_item_id() -> None:
     parser, acc = _with_parser(_provider())
 
@@ -1547,10 +1543,6 @@ def test_parse_output_tolerates_shapes_and_missing_cache() -> None:
     assert (second.id, second.name) == ("", "")
 
 
-@pytest.mark.xfail(
-    reason="Non-stream function calls without arguments serialize as null",
-    strict=True,
-)
 def test_parse_output_defaults_missing_function_arguments() -> None:
     provider = _provider()
 

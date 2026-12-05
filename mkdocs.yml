@@ -48,6 +48,10 @@ plugins:
             Project instructions: 项目指令
             Hierarchy and delegation: 层级与委派
             Session fork: 会话分叉
+            Testing: 测试指南
+            Agent lifecycle and concurrency: Agent 生命周期与并发
+            Run handle design (proposal): 运行句柄设计（提案）
+            Compatibility surface: 兼容面
             API Reference: API 参考
             Agent: 智能体
             Tasks: 任务
@@ -81,8 +85,12 @@ nav:
       - Project instructions: guides/project-instructions.md
       - Hierarchy and delegation: guides/hierarchy.md
       - Session fork: guides/session-fork.md
+      - Testing: guides/testing.md
+      - Agent lifecycle and concurrency: guides/agent-lifecycle.md
+      - Run handle design (proposal): design/run-handle.md
   - API Reference:
       - Agent: reference/agent.md
+      - Compatibility surface: reference/compat.md
       - Compaction: reference/compaction.md
       - Tasks: reference/tasks.md
       - MCP: reference/mcp.md

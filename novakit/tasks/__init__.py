@@ -20,7 +20,13 @@ from novakit.tasks.models import (
     TaskRecord,
     TaskStatus,
 )
-from novakit.tasks.process import kill_process_tree, run_process
+from novakit.tasks.process import (
+    EnvPolicy,
+    kill_process_tree,
+    run_process,
+    terminate_process_tree,
+)
+from novakit.tasks.tools import DEFAULT_TOOL_WAIT_SECONDS, make_task_tools
 
 __all__ = [
     "DEFAULT_FOREGROUND_WAIT_SECONDS",
@@ -30,8 +36,10 @@ __all__ = [
     "DEFAULT_MAX_PER_SESSION",
     "DEFAULT_MAX_RETAINED_TASKS",
     "DEFAULT_RETENTION_SECONDS",
+    "DEFAULT_TOOL_WAIT_SECONDS",
     "TERMINAL_STATUSES",
     "BackgroundTaskManager",
+    "EnvPolicy",
     "TaskExecutionContext",
     "TaskExecutionResult",
     "TaskExecutor",
@@ -39,6 +47,8 @@ __all__ = [
     "TaskRecord",
     "TaskStatus",
     "kill_process_tree",
+    "make_task_tools",
     "resolve_foreground_wait",
     "run_process",
+    "terminate_process_tree",
 ]

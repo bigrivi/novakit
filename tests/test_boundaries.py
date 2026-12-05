@@ -30,6 +30,39 @@ def test_novakit_never_imports_nova() -> None:
     assert forbidden == []
 
 
+def test_leaf_areas_never_import_agent() -> None:
+    files: list[Path] = []
+    events_file = PACKAGE_ROOT / "events.py"
+    events_pkg = PACKAGE_ROOT / "events"
+    if events_file.exists():
+        files.append(events_file)
+    if events_pkg.is_dir():
+        files.extend(sorted(events_pkg.rglob("*.py")))
+    for area in ("session", "tools"):
+        files.extend(sorted((PACKAGE_ROOT / area).rglob("*.py")))
+    violations: list[str] = []
+    for path in files:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                violations.extend(
+                    f"{path.relative_to(REPO_ROOT)}: {alias.name}"
+                    for alias in node.names
+                    if alias.name == "novakit.agent"
+                    or alias.name.startswith("novakit.agent.")
+                )
+            elif (
+                isinstance(node, ast.ImportFrom)
+                and node.module
+                and (
+                    node.module == "novakit.agent"
+                    or node.module.startswith("novakit.agent.")
+                )
+            ):
+                violations.append(f"{path.relative_to(REPO_ROOT)}: {node.module}")
+    assert violations == []
+
+
 def test_import_does_not_load_application_surfaces() -> None:
     code = """
 import sys

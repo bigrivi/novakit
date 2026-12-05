@@ -180,6 +180,7 @@ def _estimate_with_tiktoken(
     except ImportError:
         return None
     except Exception:
+        log.debug("tiktoken estimate failed for model %r", model, exc_info=True)
         return None
 
 
@@ -342,13 +343,12 @@ def resolve_context_limit(model: str, provider: str) -> int:
     window, source = resolve_context_window(model, provider)
     if source == "default":
         log.warning(
-            "Unknown context window for model %r (provider %r); assuming %d. "
-            "Set providers.%s.models.%s.limit.context in config.json to correct it.",
+            "Unknown context window for model %r (provider %r); assuming %d tokens. "
+            "Inject a custom TokenResolver or set "
+            "CompactionConfig.context_window_override to correct it.",
             model,
             provider,
             window,
-            provider,
-            model,
         )
     return window
 

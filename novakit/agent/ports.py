@@ -11,7 +11,7 @@ from novakit.llm import LLMProvider
 from novakit.session.models import SessionContext
 from novakit.tools.approval import ApprovalManager
 
-BeginTurn = Callable[..., object]
+BeginTurn = Callable[..., object | Awaitable[object]]
 
 
 class Compactor(Protocol):
