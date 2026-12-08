@@ -21,7 +21,7 @@ from typing import Any, Literal, Protocol
 from novakit.agent.compaction import CompactionError
 from novakit.agent.config import AgentConfig, CoreAgentConfig, CoreConfig
 from novakit.agent.messages import build_user_message, count_user_turns
-from novakit.agent.ports import AgentPorts, BeginTurn, Compactor
+from novakit.agent.ports import AgentPorts, BeginTurn, Compactor, PollInbox
 from novakit.agent.run_result import (
     Conversation,
     ErrorInfo,
@@ -189,6 +189,9 @@ class AgentRuntimeDependencies:
     # Programmatic approval verdict; trailing with a default so hosts that
     # build this graph positionally keep working.
     approval_handler: Callable[[ApprovalRequest], Awaitable[bool]] | None = None
+    # Steer inbox; trailing with a default so positional construction keeps
+    # working. Checked when a turn completes with reason "completed".
+    poll_inbox: PollInbox | None = None
 
 
 @dataclass(frozen=True)
@@ -318,6 +321,7 @@ class Agent:
                 guardrails_factory=resolved.guardrails_factory,
                 begin_turn=ports.begin_turn or _noop_begin_turn,
                 approval_handler=resolved.approval_handler,
+                poll_inbox=ports.poll_inbox,
             ),
             parent_agent=resolved.parent_agent,
             depth=resolved.depth,
@@ -361,6 +365,7 @@ class Agent:
         self._guardrails_factory = dependencies.guardrails_factory
         self._begin_turn = dependencies.begin_turn
         self._approval_handler = dependencies.approval_handler
+        self._poll_inbox = dependencies.poll_inbox
         self._approval_tasks: set[asyncio.Task[None]] = set()
         self._abort_event = asyncio.Event()
 
@@ -594,7 +599,8 @@ class Agent:
             allowed_tools: Visible tool subset, if restricted.
             guardrails: Request-scoped loop observations.
             guardrails_factory: Rebuilds guardrails per request when set.
-            ports: Host ports (compactor, approval, begin-turn hook).
+            ports: Host ports (compactor, approval, begin-turn hook, and
+                the poll_inbox steer hook).
             missing_session: ``"error"`` raises ``SessionNotFoundError`` for an
                 unknown id; ``"create"`` builds a new session instead.
             compaction: Shortcut building a ``DefaultCompactor`` over the
@@ -1174,6 +1180,54 @@ class Agent:
                     if isinstance(done_payload, dict)
                     else ""
                 )
+                if (
+                    reason == "completed"
+                    and self._poll_inbox is not None
+                    and not self._abort_event.is_set()
+                ):
+                    try:
+                        injected = await self._poll_inbox(session_id)
+                    except Exception:
+                        log.exception(
+                            "[Session %s] poll_inbox failed; ending turn",
+                            session_id,
+                        )
+                        injected = []
+                    if injected:
+                        message_ids: list[str] = []
+                        texts: list[str] = []
+                        displays: list[str] = []
+                        injected_messages: list[dict[str, Any]] = []
+                        for item in injected:
+                            stored = await self.session.add_message(
+                                role="user",
+                                content=item.content,
+                                images=item.images,
+                                variant="steer",
+                                data=encode_display_text(
+                                    item.display_text, item.content
+                                ),
+                            )
+                            message_ids.append(stored.id)
+                            texts.append(item.content)
+                            displays.append(item.display_text or item.content)
+                            injected_messages.append(
+                                {
+                                    "id": stored.id,
+                                    "content": item.content,
+                                    "display_text": item.display_text or item.content,
+                                }
+                            )
+                        steer_payload = {
+                            "message_ids": message_ids,
+                            "messages": injected_messages,
+                            "count": len(message_ids),
+                            "text": "\n\n".join(texts),
+                            "display_text": "\n\n".join(displays),
+                        }
+                        await self._events.emit(AgentEvent.STEER, steer_payload)
+                        yield AgentEvent.STEER, steer_payload
+                        continue
                 log.info("[Session %s] Done reason=%s", session_id, reason)
                 if reason in ("completed", "requires_input"):
                     self.background.maybe_schedule_memory_review(

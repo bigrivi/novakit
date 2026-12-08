@@ -38,6 +38,10 @@ class AgentEvent(Enum):
     TURN_START = "turn_start"
     TURN_END = "turn_end"
 
+    # Steer: host-injected user message(s) delivered mid-request. Payload:
+    # {"message_ids": [...], "count": int, "text": str, "display_text": str}.
+    STEER = "steer"
+
     # Transport retry: the provider is about to re-send the request and says
     # why. Carries attempt, total, wait_seconds and the upstream's reason.
     RETRY = "retry"

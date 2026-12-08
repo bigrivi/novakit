@@ -318,6 +318,9 @@ options = AgentOptions(
 - `Compactor` controls context compaction and never receives a Nova database type.
 - `ApprovalManager` controls tool approval policy.
 - `begin_turn` records host-specific checkpoints.
+- `poll_inbox` steers a running request: when a turn completes, pending
+  `InjectedMessage` items are persisted as `variant="steer"` user messages,
+  announced as `STEER` frames, and run as another turn.
 
 Broader stream-end cleanup remains the host server or UI's responsibility;
 `novakit` guarantees terminal pairing inside its tool invoker.
