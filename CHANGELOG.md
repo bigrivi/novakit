@@ -6,6 +6,15 @@ All notable changes to `novakit` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-08
+
+### Fixed
+
+- Steer delivery: `poll_inbox` is now consulted at every step boundary
+  (after each model/tool turn), not only when the model would otherwise
+  finish. A steer submitted mid-tool-loop lands before the next model call
+  instead of waiting for the whole request to complete.
+
 ## [0.2.2] - 2026-12-08
 
 ### Added
