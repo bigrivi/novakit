@@ -19,9 +19,16 @@ async def ask_user() -> ToolResult:
     return ToolResult(content="need more", requires_input=True)
 
 
+@tool(name="echo", description="Echo text back.")
+async def echo(text: str = "") -> ToolResult:
+    """Return the given text unchanged."""
+    return ToolResult(content=text or "echoed")
+
+
 def _agent(provider: ScriptedProvider, **port_kwargs: object) -> Agent:
     registry = ToolRegistry()
     registry.register(ask_user)
+    registry.register(echo)
     ports = AgentPorts(**port_kwargs) if port_kwargs else None
     return Agent(
         AgentConfig(model="test", max_iterations=4),
@@ -175,3 +182,39 @@ async def test_poll_failure_fails_open_to_done() -> None:
     assert [event for event, _ in frames].count(AgentEvent.DONE) == 1
     assert frames[-1][1] == {"reason": "completed", "content": "hi"}
     assert AgentEvent.STEER not in [event for event, _ in frames]
+
+
+@pytest.mark.asyncio
+async def test_steer_lands_at_tool_turn_boundary() -> None:
+    # Arrange: first turn calls a tool (no DONE), second answers with text.
+    provider = ScriptedProvider(
+        [Turn.tool_call("echo", {"text": "x"}), Turn.text("second")]
+    )
+    calls: list[str] = []
+
+    async def poll(session_id: str) -> list[InjectedMessage]:
+        calls.append(session_id)
+        if len(calls) > 1:
+            return []
+        return [InjectedMessage(content="follow up", display_text="shown")]
+
+    agent = _agent(provider, poll_inbox=poll)
+    # Act.
+    frames = [frame async for frame in agent.chat_stream("hello")]
+    kinds = [event for event, _ in frames]
+    # Assert: STEER lands between the tool turn and the second TURN_START,
+    # before any DONE; exactly one DONE (completed) closes the request.
+    steer_at = kinds.index(AgentEvent.STEER)
+    second_turn_at = kinds.index(AgentEvent.TURN_START, steer_at)
+    assert AgentEvent.TOOL_RESULT in kinds[:steer_at]
+    assert steer_at < second_turn_at
+    assert kinds.count(AgentEvent.DONE) == 1
+    assert frames[-1][1] == {"reason": "completed", "content": "second"}
+    # Assert: the second model call already saw the injected message.
+    second_inputs = [
+        message.content
+        for message in provider.requests[1].messages
+        if message.role == "user"
+    ]
+    assert "follow up" in second_inputs
+    assert calls == [frames[0][1], frames[0][1]]

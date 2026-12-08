@@ -1083,6 +1083,58 @@ class Agent:
         if inspect.isawaitable(maybe_awaitable):
             await maybe_awaitable
 
+    async def _drain_steer_inbox(self, session_id: str) -> dict[str, Any] | None:
+        """Poll the host inbox once and persist anything it returns.
+
+        Args:
+            session_id: Session whose inbox is drained.
+
+        Returns:
+            The STEER event payload when messages were injected, else None.
+            A missing port, a set abort flag, an empty inbox, and a failing
+            port all return None so the caller keeps its existing path.
+        """
+        if self._poll_inbox is None or self._abort_event.is_set():
+            return None
+        try:
+            injected = await self._poll_inbox(session_id)
+        except Exception:
+            log.exception("[Session %s] poll_inbox failed; ending turn", session_id)
+            return None
+        if not injected:
+            return None
+        message_ids: list[str] = []
+        texts: list[str] = []
+        displays: list[str] = []
+        injected_messages: list[dict[str, Any]] = []
+        for item in injected:
+            stored = await self.session.add_message(
+                role="user",
+                content=item.content,
+                images=item.images,
+                variant="steer",
+                data=encode_display_text(item.display_text, item.content),
+            )
+            message_ids.append(stored.id)
+            texts.append(item.content)
+            displays.append(item.display_text or item.content)
+            injected_messages.append(
+                {
+                    "id": stored.id,
+                    "content": item.content,
+                    "display_text": item.display_text or item.content,
+                }
+            )
+        payload = {
+            "message_ids": message_ids,
+            "messages": injected_messages,
+            "count": len(message_ids),
+            "text": "\n\n".join(texts),
+            "display_text": "\n\n".join(displays),
+        }
+        await self._events.emit(AgentEvent.STEER, payload)
+        return payload
+
     async def _run_request(
         self, prepared: PreparedRequest, stats: _RunStats | None = None
     ) -> AsyncGenerator[AgentEventFrame, None]:
@@ -1167,6 +1219,9 @@ class Agent:
                 )
                 await self._events.emit(AgentEvent.TURN_END, {"turn": turn_count})
                 yield AgentEvent.TURN_END, {"turn": turn_count}
+                steer_payload = await self._drain_steer_inbox(session_id)
+                if steer_payload is not None:
+                    yield AgentEvent.STEER, steer_payload
                 continue
 
             log.info("[Turn %d] End", turn_count)
@@ -1174,60 +1229,22 @@ class Agent:
             yield AgentEvent.TURN_END, {"turn": turn_count}
             request_tool_calls += turn_tool_calls
 
-            if done_payload is not None:
-                reason = (
-                    done_payload.get("reason", "")
-                    if isinstance(done_payload, dict)
-                    else ""
-                )
-                if (
-                    reason == "completed"
-                    and self._poll_inbox is not None
-                    and not self._abort_event.is_set()
-                ):
-                    try:
-                        injected = await self._poll_inbox(session_id)
-                    except Exception:
-                        log.exception(
-                            "[Session %s] poll_inbox failed; ending turn",
-                            session_id,
-                        )
-                        injected = []
-                    if injected:
-                        message_ids: list[str] = []
-                        texts: list[str] = []
-                        displays: list[str] = []
-                        injected_messages: list[dict[str, Any]] = []
-                        for item in injected:
-                            stored = await self.session.add_message(
-                                role="user",
-                                content=item.content,
-                                images=item.images,
-                                variant="steer",
-                                data=encode_display_text(
-                                    item.display_text, item.content
-                                ),
-                            )
-                            message_ids.append(stored.id)
-                            texts.append(item.content)
-                            displays.append(item.display_text or item.content)
-                            injected_messages.append(
-                                {
-                                    "id": stored.id,
-                                    "content": item.content,
-                                    "display_text": item.display_text or item.content,
-                                }
-                            )
-                        steer_payload = {
-                            "message_ids": message_ids,
-                            "messages": injected_messages,
-                            "count": len(message_ids),
-                            "text": "\n\n".join(texts),
-                            "display_text": "\n\n".join(displays),
-                        }
-                        await self._events.emit(AgentEvent.STEER, steer_payload)
-                        yield AgentEvent.STEER, steer_payload
+            # Step boundary: deliver steers after every model/tool turn, not
+            # only when the model would otherwise finish. A completed turn
+            # with pending steers continues instead of emitting DONE; a
+            # tool-only turn (done_payload is None) just carries them into
+            # the next iteration, which reloads the session messages.
+            reason = (
+                done_payload.get("reason", "") if isinstance(done_payload, dict) else ""
+            )
+            if done_payload is None or reason == "completed":
+                steer_payload = await self._drain_steer_inbox(session_id)
+                if steer_payload is not None:
+                    yield AgentEvent.STEER, steer_payload
+                    if done_payload is not None:
                         continue
+
+            if done_payload is not None:
                 log.info("[Session %s] Done reason=%s", session_id, reason)
                 if reason in ("completed", "requires_input"):
                     self.background.maybe_schedule_memory_review(
