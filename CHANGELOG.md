@@ -6,6 +6,22 @@ All notable changes to `novakit` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-08
+
+### Added
+
+- Steer port: `AgentPorts.poll_inbox: PollInbox | None` (`PollInbox =
+  Callable[[str], Awaitable[list[InjectedMessage]]]`, with the frozen
+  `InjectedMessage(content, display_text=None, images=None)` in
+  `novakit.agent.ports`). When a turn ends with reason `"completed"`, the
+  loop polls the inbox before emitting `DONE`; any returned messages are
+  persisted as `role="user"` / `variant="steer"` (display text packed with
+  `encode_display_text`) and announced as a new `AgentEvent.STEER` frame
+  (`{"message_ids", "messages", "count", "text", "display_text"}`), then the
+  loop runs another turn. Empty inboxes, non-`"completed"` reasons, a set abort flag,
+  and a missing port keep the old single-`DONE` path byte-for-byte; poll
+  failures fail open (logged, then the normal `DONE` is emitted).
+
 ## [0.2.1] - 2026-12-06
 
 - Release-pipeline fix only (no library code changes): the TestPyPI
