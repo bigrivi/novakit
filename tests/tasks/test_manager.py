@@ -418,7 +418,7 @@ async def test_wait_without_completion_event_and_cancel_without_task() -> None:
         label="manual",
         status="running",
     )
-    manager._records[record.task_id] = record
+    manager._store.records[record.task_id] = record
 
     snapshot = await manager.wait(record.task_id, "s", timeout=0)
     assert snapshot is not None
@@ -484,7 +484,7 @@ async def test_task_cancelled_before_start_is_not_run() -> None:
     )
     record = manager.get(task.task_id, "s")
     assert record is not None
-    manager._records[task.task_id].status = "cancelled"
+    manager._store.records[task.task_id].status = "cancelled"
     await asyncio.sleep(0)
     assert ran is False
     await manager.shutdown()
@@ -500,11 +500,11 @@ def test_stale_retention_evicts_records_and_completion_events() -> None:
         status="succeeded",
         finished_at_ms=1,
     )
-    manager._records[record.task_id] = record
-    manager._completion_events[record.task_id] = asyncio.Event()
+    manager._store.records[record.task_id] = record
+    manager._store.completion_events[record.task_id] = asyncio.Event()
 
     assert manager.list_all() == []
-    assert record.task_id not in manager._completion_events
+    assert record.task_id not in manager._store.completion_events
 
 
 @pytest.mark.parametrize(
@@ -568,8 +568,8 @@ async def test_submit_without_running_loop_leaves_no_state_and_quota_intact() ->
     assert len(errors) == 1
     assert isinstance(errors[0], RuntimeError)
     assert "running event loop" in str(errors[0])
-    assert len(manager._records) == 0
-    assert len(manager._completion_events) == 0
+    assert len(manager._store.records) == 0
+    assert len(manager._store.completion_events) == 0
 
     first = manager.submit(
         "ok", {}, session_id="s", label="one", timeout_seconds=1, background=True
@@ -604,5 +604,5 @@ async def test_submit_rolls_back_record_when_task_creation_fails(
             "ok", {}, session_id="s", label="ok", timeout_seconds=1, background=True
         )
 
-    assert len(manager._records) == 0
-    assert len(manager._completion_events) == 0
+    assert len(manager._store.records) == 0
+    assert len(manager._store.completion_events) == 0
