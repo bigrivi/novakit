@@ -2,34 +2,25 @@
 OpenAI LLM Provider
 """
 
-import json
+from __future__ import annotations
+
 import logging
-from collections.abc import Iterable
 from typing import Any
 
 import aiohttp  # noqa: F401 - kept so tests can patch novakit.llm.providers.openai_chat.aiohttp
 
-from novakit.llm.accumulator import StreamAccumulator
 from novakit.llm.framing import SSEFramer
 from novakit.llm.http_provider import HttpProvider
-from novakit.llm.images import image_data_url
 from novakit.llm.policy import StreamPolicy, TransportPolicy
-from novakit.llm.provider import (
-    RETRY_STATUS_CODES,
-    ChatStreamEvent,
-    Done,
-    Error,
-    ReasoningDelta,
-    TextDelta,
-    ToolCall,
-    ToolInputDelta,
-    ToolInputEnd,
-    ToolInputError,
-    ToolInputStart,
+from novakit.llm.provider import RETRY_STATUS_CODES, Done, ToolCall
+from novakit.llm.providers.openai_chat_format import ChatMessageFormatter
+from novakit.llm.providers.openai_chat_stream import (
+    _cached_tokens_from_usage,
+    _OpenAIChatStreamParser,
 )
 from novakit.llm.reasoning import apply_effort
 from novakit.llm.request_hook import run_request_hook, run_session_hook
-from novakit.llm.stream_driver import StreamParser, output_limit_error
+from novakit.llm.stream_driver import StreamParser
 from novakit.llm.user_agent import default_user_agent
 
 # Re-exported so the retry policy stays single-sourced; see
@@ -37,6 +28,7 @@ from novakit.llm.user_agent import default_user_agent
 _ = RETRY_STATUS_CODES
 
 log = logging.getLogger(__name__)
+
 
 # Guard against a model that streams deltas forever without finish_reason
 # (observed incident: Qwen3.8-27B-FP8 repetition loop grew RSS to 4-7 GB).
@@ -47,179 +39,6 @@ _MAX_STREAM_TOOL_ARG_CHARS = 1_000_000
 # Always bound stalled upstream reads; total is still caller-controlled
 # (total=timeout when set, total=None otherwise) so long legitimate
 # generations are not capped by an overall deadline.
-_MAX_TOOL_CALLS = 64
-
-
-def _cached_tokens_from_usage(usage: object) -> int | None:
-    """Extract prompt-cache hits from a Chat Completions usage payload.
-
-    Official API reports them as ``usage.prompt_tokens_details.cached_tokens``;
-    gateways that stay silent yield None (unknown, not zero).
-    """
-    if not isinstance(usage, dict):
-        return None
-    details = usage.get("prompt_tokens_details")
-    if not isinstance(details, dict):
-        return None
-    cached = details.get("cached_tokens")
-    return int(cached) if cached is not None else None
-
-
-class _OpenAIChatStreamParser(StreamParser):
-    """Translate OpenAI Chat Completions SSE deltas into provider stream events.
-
-    Owns the per-turn tool-call assembly; text and token totals live on the
-    shared accumulator. The stream ends early only on ``finish_reason ==
-    "tool_calls"``; ``"stop"`` reads on to ``[DONE]``/EOF, matching the current
-    behaviour.
-    """
-
-    def __init__(self, reasoning_field: str) -> None:
-        super().__init__()
-        self._reasoning_field = reasoning_field
-        self._tool_calls: dict[int, dict[str, object]] = {}
-        self._finish_reason: str | None = None
-
-    def feed(self, event: dict, acc: StreamAccumulator) -> Iterable[ChatStreamEvent]:
-        usage = event.get("usage")
-        if isinstance(usage, dict):
-            # Providers report usage in a trailing chunk that carries no
-            # choices; it is the only exact token count available.
-            if usage.get("prompt_tokens") is not None:
-                acc.tokens_input = int(usage["prompt_tokens"])
-            if usage.get("completion_tokens") is not None:
-                acc.tokens_output = int(usage["completion_tokens"])
-            cached = _cached_tokens_from_usage(usage)
-            if cached is not None:
-                acc.cache_read_tokens = cached
-
-        choices = event.get("choices")
-        if not isinstance(choices, list) or not choices:
-            return
-        choice = choices[0]
-        delta = choice.get("delta", {})
-
-        reasoning = delta.get(self._reasoning_field, "")
-        if reasoning:
-            yield ReasoningDelta(content=reasoning)
-
-        if isinstance(delta.get("tool_calls"), list):
-            for tc in delta["tool_calls"]:
-                index = tc.get("index", 0)
-                if index not in self._tool_calls:
-                    if len(self._tool_calls) >= _MAX_TOOL_CALLS:
-                        continue
-                    self._tool_calls[index] = {
-                        "id": tc.get("id", f"call_{index}"),
-                        "name": "",
-                        "arguments": "",
-                        "started": False,
-                        "got_id": bool(tc.get("id")),
-                        "ended": False,
-                        "invalid": False,
-                        "yielded": False,
-                    }
-
-                if tc.get("id"):
-                    self._tool_calls[index]["id"] = tc["id"]
-                    self._tool_calls[index]["got_id"] = True
-
-                func = tc.get("function", {})
-                if func.get("name"):
-                    self._tool_calls[index]["name"] = func["name"]
-                if (
-                    not self._tool_calls[index]["started"]
-                    and self._tool_calls[index]["got_id"]
-                    and self._tool_calls[index]["name"]
-                ):
-                    self._tool_calls[index]["started"] = True
-                    yield ToolInputStart(
-                        id=str(self._tool_calls[index]["id"]),
-                        name=str(self._tool_calls[index]["name"]),
-                    )
-                if func.get("arguments"):
-                    argument_delta = str(func["arguments"])
-                    current = str(self._tool_calls[index]["arguments"] or "")
-                    self._tool_calls[index]["arguments"] = current + argument_delta
-                    acc.guard_tool_args(len(current + argument_delta))
-                    if self._tool_calls[index]["started"]:
-                        yield ToolInputDelta(
-                            id=str(self._tool_calls[index]["id"]),
-                            name=str(self._tool_calls[index]["name"]),
-                            delta=argument_delta,
-                        )
-
-                arguments = str(self._tool_calls[index]["arguments"] or "")
-                if (
-                    self._tool_calls[index]["name"]
-                    and arguments
-                    and not self._tool_calls[index]["yielded"]
-                ):
-                    try:
-                        json.loads(arguments)
-                    except json.JSONDecodeError:
-                        pass
-                    else:
-                        if not self._tool_calls[index]["ended"]:
-                            self._tool_calls[index]["ended"] = True
-                            yield ToolInputEnd(
-                                id=str(self._tool_calls[index]["id"]),
-                                name=str(self._tool_calls[index]["name"]),
-                            )
-                        self._tool_calls[index]["yielded"] = True
-                        yield ToolCall(
-                            id=str(self._tool_calls[index]["id"]),
-                            name=str(self._tool_calls[index]["name"]),
-                            arguments=arguments,
-                        )
-
-        content = delta.get("content", "")
-        if content:
-            acc.add_text(content)
-            yield TextDelta(content=content)
-
-        finish_reason = choice.get("finish_reason")
-        if finish_reason:
-            self._finish_reason = finish_reason
-        if finish_reason == "tool_calls":
-            self.finished = True
-            for state in self._tool_calls.values():
-                if not state["started"] or state["yielded"]:
-                    continue
-                state["invalid"] = True
-                if not state["ended"]:
-                    state["ended"] = True
-                    yield ToolInputEnd(
-                        id=str(state["id"]),
-                        name=str(state["name"]),
-                    )
-                yield ToolInputError(
-                    id=str(state["id"]),
-                    name=str(state["name"]),
-                    raw=str(state["arguments"] or ""),
-                )
-
-    def build_done(self, acc: StreamAccumulator) -> Done | Error:
-        tool_calls = [
-            ToolCall(
-                id=str(tool_state["id"]),
-                name=str(tool_state["name"]),
-                arguments=str(tool_state["arguments"] or "{}"),
-            )
-            for _, tool_state in sorted(self._tool_calls.items())
-            if tool_state["name"] and not tool_state.get("invalid")
-        ]
-        # A turn that hit the output-token limit without producing any answer
-        # (all budget spent on reasoning) is a failure, not an empty answer.
-        if not acc.content and not tool_calls and self._finish_reason == "length":
-            return output_limit_error("finish_reason=length")
-        return Done(
-            content=acc.content,
-            tool_calls=tool_calls,
-            tokens_input=acc.tokens_input,
-            tokens_output=acc.tokens_output,
-            cache_read_tokens=acc.cache_read_tokens,
-        )
 
 
 class OpenAIProvider(HttpProvider):
@@ -275,6 +94,7 @@ class OpenAIProvider(HttpProvider):
         self._request_hook = request_hook
         self._request_session_hook = request_session_hook
         self._default_reasoning_effort = default_reasoning_effort
+        self._formatter = ChatMessageFormatter()
 
     def _build_headers(self, session_id: str | None = None) -> dict[str, str]:
         headers = {
@@ -340,112 +160,10 @@ class OpenAIProvider(HttpProvider):
 
     @staticmethod
     def _normalize_tool_call(tool_call: dict) -> dict:
-        if not isinstance(tool_call, dict):
-            return tool_call
-
-        function = tool_call.get("function")
-        if isinstance(function, dict):
-            return {
-                "id": tool_call.get("id", ""),
-                "type": tool_call.get("type", "function"),
-                "function": {
-                    "name": function.get("name", ""),
-                    "arguments": function.get("arguments", ""),
-                },
-            }
-
-        return {
-            "id": tool_call.get("id", ""),
-            "type": "function",
-            "function": {
-                "name": tool_call.get("name", ""),
-                "arguments": tool_call.get("arguments", ""),
-            },
-        }
+        return ChatMessageFormatter.normalize_tool_call(tool_call)
 
     def _format_messages(self, messages: list) -> list[dict]:
-        def get_attr(message: object, key: str) -> Any:
-            if isinstance(message, dict):
-                return message.get(key)
-            return getattr(message, key, None)
-
-        result = []
-        tool_name_by_id: dict[str, str] = {}
-
-        for msg in messages:
-            role = get_attr(msg, "role")
-            content = get_attr(msg, "content")
-            images = get_attr(msg, "images")
-            if role is None:
-                continue
-
-            if images:
-                image_parts = [
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": image_data_url(img)},
-                    }
-                    for img in images
-                ]
-                if role == "user":
-                    m = {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": content or ""},
-                            *image_parts,
-                        ],
-                    }
-                    trailing = []
-                else:
-                    # Only a user turn may carry image parts. Rewriting a tool
-                    # message's role orphans the assistant's tool_call and the
-                    # provider rejects the whole request with 400. Answer the
-                    # call with its text, then hand the image over in a user
-                    # turn of its own.
-                    m = {"role": role, "content": content or ""}
-                    trailing = [{"role": "user", "content": image_parts}]
-            else:
-                m = {"role": role, "content": content or ""}
-                trailing = []
-
-            if role == "assistant":
-                rc = getattr(msg, self._reasoning_field, None) or get_attr(
-                    msg, self._reasoning_field
-                )
-                # DeepSeek thinking mode requires every assistant message in
-                # history to carry this key (empty string is acceptable), else 400
-                m["reasoning_content"] = rc or ""
-
-            name = get_attr(msg, "name")
-            if name:
-                m["name"] = name
-
-            tool_calls = get_attr(msg, "tool_calls")
-            if tool_calls:
-                normalized_tool_calls = [
-                    self._normalize_tool_call(tc)
-                    for tc in tool_calls
-                    if isinstance(tc, dict)
-                ]
-                if normalized_tool_calls:
-                    m["tool_calls"] = normalized_tool_calls
-                    for tc in normalized_tool_calls:
-                        tool_id = tc.get("id")
-                        tool_name = tc.get("function", {}).get("name")
-                        if tool_id and tool_name:
-                            tool_name_by_id[tool_id] = tool_name
-
-            tool_call_id = get_attr(msg, "tool_call_id")
-            if tool_call_id:
-                m["tool_call_id"] = tool_call_id
-                if role == "tool" and "name" not in m:
-                    tool_name = tool_name_by_id.get(tool_call_id)
-                    if tool_name:
-                        m["name"] = tool_name
-
-            result.append(m)
-            result.extend(trailing)
-        return result
+        return self._formatter.format_messages(messages, self._reasoning_field)
 
     def _prepare_request(
         self,

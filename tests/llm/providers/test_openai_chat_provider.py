@@ -873,7 +873,7 @@ async def test_stream_extra_tool_calls_skipped_over_ceiling(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Arrange
-    monkeypatch.setattr(openai_chat_mod, "_MAX_TOOL_CALLS", 1)
+    monkeypatch.setattr("novakit.llm.providers.openai_chat_stream._MAX_TOOL_CALLS", 1)
     lines = [
         _sse(
             {
