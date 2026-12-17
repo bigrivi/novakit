@@ -4,7 +4,58 @@ All notable changes to `novakit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versioning follows
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.4] - 2026-12-17
+
+### Changed
+
+- Internal facade split (no public signature or event-order changes):
+  `Agent.run` folding moved to `RunCollector` in `novakit.agent.run_result`,
+  the `Agent.stream` mapping loop moved to `typed_stream` in
+  `novakit.events.typed`, and the turn-loop bodies moved to `TurnRunner` in
+  the new `novakit.agent.loop` (plus `MissingProviderError` to the new
+  `novakit.agent.errors`; `novakit.agent.core` re-exports it unchanged).
+- Internal facade split, batch 2 (no public signature or event-order
+  changes): option/request data shapes moved to the new
+  `novakit.agent.types`, approval fan-out moved to `ApprovalDispatcher` in
+  the new `novakit.agent.approval_dispatch`, and the `from_model` body
+  moved to `build_from_model` in the new `novakit.agent.factory`
+  (`novakit.agent.core` re-exports the moved names unchanged).
+- Internal `ToolInvoker` split (no public signature or event-order changes):
+  single-call execution moved to `ToolCallExecutor` in the new
+  `novakit.agent.tool_executor`, argument/result helpers and `ToolOutcome`
+  moved to the new `novakit.agent.tool_call` (re-exported from
+  `novakit.agent.tool_invoker`), the approval wait moved to
+  `ToolApprovalGate` in the new `novakit.agent.tool_approval`, and nested
+  call forwarding moved to `NestedCallBridge` in the new
+  `novakit.agent.nested_calls`.
+- Internal `BackgroundTaskManager` split (no public signature or behavior
+  changes): task record storage, retention, and snapshot queries moved to
+  `TaskStore` in the new `novakit.tasks.store`, and single-task execution
+  moved to `TaskRunner` and `ExecutionContext` in the new
+  `novakit.tasks.execution`.
+- Internal `CheckpointStore` split (no public signature or behavior
+  changes): path safety and constants moved to the new
+  `novakit.checkpoint_paths`, on-disk meta/entry I/O to
+  `novakit.checkpoint_io`, restore to `CheckpointRestorer` in the new
+  `novakit.checkpoint_restore`, turn recording and write-tool wrapping to
+  `TurnRecorderSession` in the new `novakit.checkpoint_recording`, and
+  listing/pruning to `CheckpointCatalog` in the new `novakit.checkpoint_catalog`
+  (`novakit.checkpoints` re-exports the helpers unchanged).
+- Internal Anthropic provider split (no public signature or wire-format
+  changes): SSE stream translation moved to the new
+  `novakit.llm.providers.anthropic_stream`, and message/tool formatting moved
+  to `AnthropicMessageFormatter` in the new
+  `novakit.llm.providers.anthropic_format` (`anthropic` re-exports the parser
+  and helpers unchanged).
+- Internal OpenAI Responses provider split (no public signature or wire-format
+  changes): SSE stream translation and stream-failure reporting moved to the
+  new `novakit.llm.providers.openai_responses_stream`, and input formatting /
+  output parsing moved to `ResponsesMessageFormatter` in the new
+  `novakit.llm.providers.openai_responses_format`.
+- Internal OpenAI Chat provider split (no public signature or wire-format
+  changes): SSE stream translation moved to the new
+  `novakit.llm.providers.openai_chat_stream`, and message formatting moved to
+  `ChatMessageFormatter` in the new `novakit.llm.providers.openai_chat_format`.
 
 ## [0.2.3] - 2026-12-08
 
