@@ -602,8 +602,8 @@ async def test_outer_run_cancel_cleans_tasks_and_queue() -> None:
         await task
 
     assert finished.is_set()
-    assert invoker._draining_nested is False
-    assert invoker._nested_queue.empty()
+    assert invoker._nested.draining is False
+    assert invoker._nested.queue.empty()
     leaked = [
         t
         for t in asyncio.all_tasks()
@@ -672,8 +672,8 @@ async def test_run_aclose_during_nested_cleans_up() -> None:
             break
         await asyncio.sleep(0.01)
     assert finished.is_set()
-    assert invoker._draining_nested is False
-    assert invoker._nested_queue.empty()
+    assert invoker._nested.draining is False
+    assert invoker._nested.queue.empty()
     assert pending == []
     # The announced nested call still got its single terminal frame on the bus.
     assert [_frame_key(e, d) for e, d in emitted] == [

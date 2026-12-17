@@ -8,6 +8,7 @@ from typing import Annotated, Literal, Optional
 
 import pytest
 
+from novakit.agent.tool_call import drop_unknown_arguments
 from novakit.agent.tool_invoker import ToolInvoker
 from novakit.events import AgentEvent
 from novakit.llm import FakerLLMProvider, ToolCall
@@ -495,16 +496,12 @@ async def test_execute_sync_returning_awaitable() -> None:
     assert result.content == "got hi"
 
 
-@pytest.mark.asyncio
-async def test_drop_unknown_arguments_signature_failure_keeps_args() -> None:
+def test_drop_unknown_arguments_signature_failure_keeps_args() -> None:
     from novakit.tools.registry import Tool as _Tool
 
-    reg = ToolRegistry()
-    reg.register_direct("ok", "d", lambda: "ok", {})
-    invoker = await _make_invoker(reg)
     bad = _Tool(name="bad", description="d", func=42)  # type: ignore[arg-type]
     args = {"a": 1}
-    invoker._drop_unknown_arguments(bad, args)
+    drop_unknown_arguments(bad, args)
     assert args == {"a": 1}
 
 

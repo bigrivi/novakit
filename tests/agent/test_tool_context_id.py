@@ -102,7 +102,7 @@ async def test_empty_id_stays_empty() -> None:
     assert tool is not None
 
     arguments: dict = {}
-    invoker._inject_implicit_arguments(tool, arguments)
+    invoker._executor.inject_implicit_arguments(tool, arguments)
 
     assert arguments["turn_context"].tool_call_id == ""
 

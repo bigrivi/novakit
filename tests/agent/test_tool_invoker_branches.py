@@ -7,13 +7,13 @@ from collections.abc import AsyncGenerator
 
 import pytest
 
+from novakit.agent.tool_call import downscale_all
 from novakit.agent.tool_guardrails import GuardrailAction, ToolGuardrails
 from novakit.agent.tool_invoker import (
     CANCELLED_TOOL_CONTENT,
     REJECTED_TOOL_CONTENT,
     ToolInvoker,
     ToolOutcome,
-    _downscale_all,
     has_parsable_arguments,
     parse_tool_arguments,
 )
@@ -171,7 +171,7 @@ def test_parse_and_predicate_branches() -> None:
         has_parsable_arguments(ToolCall(id="1", name="t", arguments='{"a":1}')) is True
     )
     assert has_parsable_arguments(ToolCall(id="1", name="t", arguments="{bad")) is False
-    assert _downscale_all(["dGVzdA=="]) == ["dGVzdA=="]
+    assert downscale_all(["dGVzdA=="]) == ["dGVzdA=="]
 
 
 @pytest.mark.asyncio
