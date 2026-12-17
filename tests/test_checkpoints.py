@@ -420,12 +420,12 @@ def test_b13_safe_component_separator_branches(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_sep = SimpleNamespace(sep=":", altsep=None, splitdrive=os.path.splitdrive)
-    monkeypatch.setattr("novakit.checkpoints.os", SimpleNamespace(path=fake_sep))
+    monkeypatch.setattr("novakit.checkpoint_paths.os", SimpleNamespace(path=fake_sep))
     with pytest.raises(ValueError):
         _safe_component("a:b")
 
     fake_alt = SimpleNamespace(sep="~", altsep=":", splitdrive=os.path.splitdrive)
-    monkeypatch.setattr("novakit.checkpoints.os", SimpleNamespace(path=fake_alt))
+    monkeypatch.setattr("novakit.checkpoint_paths.os", SimpleNamespace(path=fake_alt))
     with pytest.raises(ValueError):
         _safe_component("a:b")
 
