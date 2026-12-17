@@ -11,9 +11,10 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from novakit.events import AgentEvent, AgentEventFrame
+from novakit.pricing import estimate_cost_from_prices
 
 if TYPE_CHECKING:
     from novakit.agent.core import Agent
@@ -181,6 +182,111 @@ class _ToolCallTracker:
         return list(self._records)
 
 
+class RunCollector:
+    """Fold one request's frames into a ``RunResult`` (used by ``Agent.run``).
+
+    Holds a per-request :class:`_RunStats` (exposed as :attr:`stats` so the
+    turn loop can accumulate token counters through it) and a
+    :class:`_ToolCallTracker` pairing ``TOOL_CALL`` frames with their
+    ``TOOL_RESULT`` frames. Feed every frame of one ``_stream_request`` call
+    to :meth:`observe`, then call :meth:`finish` once for the result.
+    """
+
+    def __init__(self) -> None:
+        """Start with unknown text/session, an empty reason, and no error."""
+        self._stats = _RunStats()
+        self._tracker = _ToolCallTracker()
+        self._session_id: str | None = None
+        self._text: str | None = None
+        self._stop_reason = ""
+        self._error: ErrorInfo | None = None
+
+    @property
+    def stats(self) -> _RunStats:
+        """Per-request token accumulator threaded through the turn loop.
+
+        Returns:
+            The collector's stats object, shared with the running request.
+        """
+        return self._stats
+
+    def observe(self, event: AgentEvent, data: object) -> None:
+        """Fold one frame into the pending result.
+
+        Args:
+            event: Frame kind from ``chat_stream``.
+            data: Frame payload; shape varies per event.
+        """
+        if event is AgentEvent.SESSION:
+            if isinstance(data, str):
+                self._session_id = data
+        elif event is AgentEvent.TOOL_CALL:
+            call = cast(Any, data)
+            self._tracker.add_call(call.id, call.name, call.arguments)
+        elif event is AgentEvent.TOOL_RESULT:
+            payload = data if isinstance(data, dict) else {}
+            result = payload.get("result")
+            self._tracker.add_result(
+                str(payload.get("tool_call_id") or ""),
+                getattr(result, "content", ""),
+                bool(getattr(result, "success", False)),
+            )
+        elif event is AgentEvent.DONE:
+            payload = data if isinstance(data, dict) else {}
+            reason = payload.get("reason", "")
+            self._stop_reason = reason if isinstance(reason, str) else ""
+            content = payload.get("content")
+            self._text = content if isinstance(content, str) else None
+        elif event is AgentEvent.ERROR:
+            payload = data if isinstance(data, dict) else {}
+            reason = payload.get("reason", "error")
+            reason = reason if isinstance(reason, str) else "error"
+            message = payload.get("message", "")
+            message = message if isinstance(message, str) else ""
+            self._stop_reason = (
+                "max_iterations" if reason == "max_iterations" else "error"
+            )
+            self._error = ErrorInfo(reason=reason, message=message)
+
+    def finish(
+        self,
+        *,
+        price_lookup: Callable[[str], Mapping[str, float] | None] | None,
+        model: str,
+    ) -> RunResult:
+        """Build the result from the observed frames.
+
+        Args:
+            price_lookup: Optional model-to-price mapping (keys ``input``,
+                ``output``, ``cache_read`` from ``novakit.pricing``) used to
+                estimate ``cost`` for ``model``. When omitted, or when the
+                lookup returns ``None``, ``cost`` is ``None``.
+            model: Model id passed to ``price_lookup``.
+
+        Returns:
+            The request's text, session id, stop reason, usage, paired tool
+            calls, optional cost, and optional error.
+        """
+        usage = self._stats.build()
+        cost: float | None = None
+        if price_lookup is not None:
+            cost = estimate_cost_from_prices(
+                price_lookup(model),
+                usage.tokens_input,
+                usage.tokens_output,
+                usage.cache_read_tokens,
+            )
+        return RunResult(
+            text=self._text,
+            session_id=self._session_id,
+            stop_reason=self._stop_reason,
+            usage=usage,
+            tool_calls=self._tracker.records,
+            cost=cost,
+            error=self._error,
+        )
+
+
 @dataclass
 class Conversation:
     """Thin session-bound wrapper over one agent.
@@ -235,6 +341,7 @@ class Conversation:
 __all__ = [
     "Conversation",
     "ErrorInfo",
+    "RunCollector",
     "RunResult",
     "RunUsage",
     "ToolCallRecord",

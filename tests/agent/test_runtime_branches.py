@@ -343,7 +343,7 @@ async def test_run_turn_second_abort_after_stream() -> None:
     # Arrange: 流正常结束,但之后中断。
     agent = Agent(MinimalConfig(), ScriptedProvider([[TextDelta(content="ok")]]))
     await agent.session_service.resolve_session(None, "hi", None)
-    orig = agent._stop_if_aborted
+    orig = agent._runner._stop_if_aborted
     calls = 0
 
     async def flipping() -> dict | None:
@@ -353,7 +353,7 @@ async def test_run_turn_second_abort_after_stream() -> None:
             agent._abort_event.set()
         return await orig()
 
-    agent._stop_if_aborted = flipping  # type: ignore[method-assign]
+    agent._runner._stop_if_aborted = flipping  # type: ignore[method-assign]
     # Act: 跑一 turn(覆盖第二个 abort 分支)。
     frames = [
         f async for f in agent._run_turn(1, None, group_id="g", loaded_messages=[])

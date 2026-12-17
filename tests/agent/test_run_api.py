@@ -18,7 +18,7 @@ from novakit.agent import (
     RunUsage,
     ToolCallRecord,
 )
-from novakit.agent.run_result import _ToolCallTracker
+from novakit.agent.run_result import RunCollector, _ToolCallTracker
 from novakit.events import AgentEvent
 from novakit.llm import Done, LLMProvider, TextDelta, ToolCall, ToolResult
 from novakit.pricing import CACHE_READ, INPUT, OUTPUT
@@ -313,6 +313,72 @@ def test_tool_call_tracker_ignores_unpaired_results() -> None:
     assert tracker.records == [
         ToolCallRecord(name="get_time", arguments="{}", content="12:00", success=True)
     ]
+
+
+def test_run_collector_folds_done_request() -> None:
+    # Arrange: session, one paired tool call/result, and a DONE frame.
+    collector = RunCollector()
+    observed = ToolResult(content="12:00")
+    # Act: fold frames in wire order, then finish with a price lookup.
+    collector.observe(AgentEvent.SESSION, "s1")
+    collector.observe(
+        AgentEvent.TOOL_CALL, ToolCall(id="c1", name="get_time", arguments="{}")
+    )
+    collector.observe(
+        AgentEvent.TOOL_RESULT, {"tool_call_id": "c1", "result": observed}
+    )
+    collector.observe(AgentEvent.DONE, {"reason": "completed", "content": "hi"})
+    collector.stats.add(1_000_000, 500_000, 0)
+    prices = {INPUT: 1.0, OUTPUT: 2.0, CACHE_READ: 0.5}
+    result = collector.finish(price_lookup=lambda model: prices, model="test")
+    # Assert: same mapping Agent.run() produces, including cost math.
+    assert result.text == "hi"
+    assert result.session_id == "s1"
+    assert result.stop_reason == "completed"
+    assert result.error is None
+    assert result.tool_calls == [
+        ToolCallRecord(name="get_time", arguments="{}", content="12:00", success=True)
+    ]
+    assert result.usage == RunUsage(
+        tokens_input=1_000_000, tokens_output=500_000, cache_read_tokens=0
+    )
+    assert result.cost == pytest.approx(2.0)
+
+
+def test_run_collector_folds_error_request() -> None:
+    # Arrange: a collector that only sees an ERROR frame.
+    collector = RunCollector()
+    # Act: max_iterations error without session, text, tools, or prices.
+    collector.observe(
+        AgentEvent.ERROR, {"reason": "max_iterations", "message": "too many"}
+    )
+    result = collector.finish(price_lookup=None, model="test")
+    # Assert: error mapping matches Agent.run(); unknown fields stay empty.
+    assert result.text is None
+    assert result.session_id is None
+    assert result.stop_reason == "max_iterations"
+    assert result.error == ErrorInfo(reason="max_iterations", message="too many")
+    assert result.tool_calls == []
+    assert result.cost is None
+
+
+@pytest.mark.asyncio
+async def test_run_collector_matches_agent_run_frames() -> None:
+    # Arrange: one text answer replayed through both paths.
+    async def frames() -> AsyncGenerator[tuple[AgentEvent, object], None]:
+        yield AgentEvent.SESSION, "s9"
+        yield AgentEvent.DONE, {"reason": "completed", "content": "hey"}
+
+    collector = RunCollector()
+    # Act: fold by hand, mirroring Agent.run()'s loop.
+    async for event, data in frames():
+        collector.observe(event, data)
+    result = collector.finish(price_lookup=None, model="test")
+    # Assert.
+    assert result.text == "hey"
+    assert result.session_id == "s9"
+    assert result.stop_reason == "completed"
+    assert result.error is None
 
 
 @pytest.mark.asyncio

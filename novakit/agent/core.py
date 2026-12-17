@@ -3,72 +3,63 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
-import json
 import logging
-import uuid
 from collections.abc import (
     AsyncGenerator,
     Awaitable,
     Callable,
-    Collection,
     Mapping,
     Sequence,
 )
-from dataclasses import dataclass, replace
-from typing import Any, Literal, Protocol
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, Literal
 
-from novakit.agent.compaction import CompactionError
-from novakit.agent.config import AgentConfig, CoreAgentConfig, CoreConfig
-from novakit.agent.messages import build_user_message, count_user_turns
-from novakit.agent.ports import AgentPorts, BeginTurn, Compactor, PollInbox
+from novakit.agent.approval_dispatch import ApprovalDispatcher
+from novakit.agent.config import AgentConfig, CoreConfig
+from novakit.agent.errors import MissingProviderError
+from novakit.agent.factory import build_from_model
+from novakit.agent.loop import TurnRunner, repair_tool_arguments
+from novakit.agent.ports import AgentPorts
 from novakit.agent.run_result import (
     Conversation,
     ErrorInfo,
+    RunCollector,
     RunResult,
     RunUsage,
     ToolCallRecord,
     _RunStats,
-    _ToolCallTracker,
 )
 from novakit.agent.services import NoopBackground, StaticPromptProvider
-from novakit.agent.session import AgentSession, AgentSessionContext, BackgroundHooks
+from novakit.agent.session import AgentSession, AgentSessionContext
 from novakit.agent.state import TurnState
 from novakit.agent.tool_guardrails import ToolGuardrails
-from novakit.agent.tool_invoker import ToolInvoker, has_parsable_arguments
+from novakit.agent.types import (
+    AgentOptions,
+    AgentRuntimeDependencies,
+    ChatOptions,
+    PreparedRequest,
+    _noop_begin_turn,
+)
+from novakit.agent.types import (
+    _Messaging as _Messaging,
+)
 from novakit.compaction.config import CompactionConfig
-from novakit.constants import DEFAULT_AGENT_KEY
 from novakit.events import AgentEvent, AgentEventFrame, EventBus
-from novakit.events import done_payload as _done_payload
-from novakit.events import error_payload as _error_payload
-from novakit.events.typed import RawEvent, TypedAgentEvent, map_frame
-from novakit.llm import ChatStreamEvent, LLMProvider
-from novakit.llm.factory import (
-    ProviderFactory,
-    create_provider,
-    normalize_provider_name,
-)
-from novakit.pricing import estimate_cost_from_prices
+from novakit.events.typed import TypedAgentEvent, typed_stream
+from novakit.llm import LLMProvider
 from novakit.session import InMemorySession
-from novakit.session.models import (
-    Message,
-    SessionContext,
-    decode_display_text,
-    encode_display_text,
-)
 from novakit.session.protocol import SessionProtocol
 from novakit.tools.approval import (
-    ApprovalManager,
     ApprovalRequest,
     InMemoryApprovalManager,
 )
 from novakit.tools.registry import ToolRegistry
 
+if TYPE_CHECKING:
+    from novakit.llm import ChatStreamEvent
+    from novakit.llm.factory import ProviderFactory
+
 log = logging.getLogger(__name__)
-
-
-class MissingProviderError(RuntimeError):
-    """Raised when a turn needs an LLM provider but none was configured."""
 
 
 #: Host vocabulary folded only for the mismatch comparison below. Kept local
@@ -126,117 +117,6 @@ def _resolve_effective_provider(
             claimed,
         )
     return configured or claimed
-
-
-class _Messaging(Protocol):
-    def apply_active_workspace(self, session: SessionContext | None) -> None: ...
-
-    async def build_messages(self, loaded_messages: list | None = None) -> list: ...
-
-
-@dataclass
-class AgentOptions:
-    """Optional dependencies for a standalone in-memory agent."""
-
-    session: SessionProtocol | None = None
-    tools: ToolRegistry | None = None
-    events: EventBus | None = None
-    system_prompt: str = ""
-    agent_key: str = DEFAULT_AGENT_KEY
-    parent_agent: Agent | None = None
-    is_sub_agent: bool = False
-    depth: int = 0
-    allowed_tools: frozenset[str] | None = None
-    guardrails: ToolGuardrails | None = None
-    guardrails_factory: Callable[[], ToolGuardrails] | None = None
-    ports: AgentPorts | None = None
-    missing_session: Literal["create", "error"] = "error"
-    # Compaction shortcut: build a DefaultCompactor over the (in-memory)
-    # session instead of hand-wiring ports. Mutually exclusive with
-    # ports.compactor; rejected for non-in-memory sessions.
-    compaction: CompactionConfig | None = None
-    # Programmatic approval verdict: called with an ApprovalRequest for each
-    # approval round-trip after the APPROVAL_REQUIRED bus emit. Coexists
-    # with UI handlers (the event still fires); a race with a manual
-    # resolve_approval is settled first-wins by the manager. Exceptions
-    # fail closed (deny). Trailing field: older positional construction
-    # of AgentOptions keeps binding.
-    approval_handler: Callable[[ApprovalRequest], Awaitable[bool]] | None = None
-
-
-@dataclass(frozen=True)
-class AgentRuntimeDependencies:
-    """Fully wired services supplied by a host adapter to the shared runtime."""
-
-    config: CoreConfig
-    llm: LLMProvider | None
-    session: SessionProtocol
-    tool_registry: ToolRegistry
-    events: EventBus
-    agent_key: str
-    is_sub_agent: bool
-    allowed_tools: frozenset[str] | None
-    state: TurnState
-    background_tasks: set[asyncio.Task]
-    messaging: _Messaging
-    background: BackgroundHooks
-    session_service: AgentSession
-    compactor: Compactor | None
-    approval: ApprovalManager | None
-    guardrails: ToolGuardrails | None
-    begin_turn: BeginTurn
-    guardrails_factory: Callable[[], ToolGuardrails] | None = None
-    # Programmatic approval verdict; trailing with a default so hosts that
-    # build this graph positionally keep working.
-    approval_handler: Callable[[ApprovalRequest], Awaitable[bool]] | None = None
-    # Steer inbox; trailing with a default so positional construction keeps
-    # working. Checked when a turn completes with reason "completed".
-    poll_inbox: PollInbox | None = None
-
-
-@dataclass(frozen=True)
-class ChatOptions:
-    """Optional inputs that shape one chat request."""
-
-    attachments: list[dict] | None = None
-    workspace_dir: str | None = None
-    project_id: str | None = None
-    message_variant: str | None = None
-    display_text: str | None = None
-    regenerate: bool = False
-
-
-@dataclass(frozen=True)
-class PreparedRequest:
-    """User input and session state prepared before the model loop starts."""
-
-    current_session: SessionContext
-    session_id: str
-    user_input: str
-    message_text: str
-    image_data: list[str]
-    display: str
-    user_message: Message | None
-    stale_ids: list[str]
-    regenerate: bool
-    attachment_count: int
-    message_variant: str | None
-
-
-def _noop_begin_turn(
-    session_id: str,
-    checkpoint_id: str,
-    label: str,
-    workspace: str | None,
-) -> None:
-    """Do nothing when the host does not provide checkpoint recording.
-
-    Args:
-        session_id: Active session identifier.
-        checkpoint_id: User message identifier.
-        label: Display label for the turn.
-        workspace: Active workspace, if any.
-    """
 
 
 class Agent:
@@ -366,8 +246,12 @@ class Agent:
         self._begin_turn = dependencies.begin_turn
         self._approval_handler = dependencies.approval_handler
         self._poll_inbox = dependencies.poll_inbox
-        self._approval_tasks: set[asyncio.Task[None]] = set()
+        self._dispatcher = ApprovalDispatcher(events=dependencies.events)
+        # Live view: the dispatcher owns task lifetime; this alias keeps
+        # historical reads of the task set (tests, host introspection) working.
+        self._approval_tasks = self._dispatcher._approval_tasks
         self._abort_event = asyncio.Event()
+        self._runner = TurnRunner(self)
 
     @property
     def effective_provider(self) -> str:
@@ -442,103 +326,16 @@ class Agent:
                 ``llm.provider_name``, or when mutually exclusive arguments
                 are combined.
         """
-        if llm is not None and provider_options:
-            raise ValueError(
-                "Agent.from_model: pass either llm= or provider_options=, not both"
-            )
-        prefix: str | None = None
-        bare = model
-        if ":" in model:
-            raw_prefix, rest = model.split(":", 1)
-            prefix = raw_prefix.strip().lower()
-            bare = rest.strip()
-            if not prefix:
-                raise ValueError(
-                    f"Agent.from_model: model {model!r} has an empty provider "
-                    "prefix before ':'"
-                )
-            if not bare:
-                raise ValueError(
-                    f"Agent.from_model: model {model!r} has an empty model name "
-                    "after the provider prefix"
-                )
-        if llm is None:
-            extra: Collection[str] | None = providers.keys() if providers else None
-        else:
-            claimed_name = (getattr(llm, "provider_name", "") or "").strip()
-            extra = (
-                {*(providers.keys() if providers else ()), claimed_name}
-                if claimed_name
-                else (providers.keys() if providers else None)
-            )
-        normalized = normalize_provider_name(prefix, extra=extra) if prefix else None
-        if llm is None and normalized is None:
-            raise ValueError(
-                f"Agent.from_model: model {model!r} names no provider; use "
-                "'<provider>:<model>' with one of openai, "
-                "openai-responses/openai-response, anthropic, ollama, "
-                "or pass a ready provider as llm="
-            )
-        if llm is None:
-            assert normalized is not None
-            forwarded = dict(provider_options or {})
-            api_key = forwarded.pop("api_key", None)
-            base_url = forwarded.pop("base_url", None)
-            llm = create_provider(
-                normalized,
-                api_key=api_key,
-                base_url=base_url,
-                providers=providers,
-                **forwarded,
-            )
-        else:
-            claimed = getattr(llm, "provider_name", "") or ""
-            if normalized is not None and claimed and normalized != claimed:
-                raise ValueError(
-                    f"Agent.from_model: model prefix {prefix!r} (normalized "
-                    f"{normalized!r}) does not match llm.provider_name "
-                    f"{claimed!r}"
-                )
-        provider_name = (getattr(llm, "provider_name", "") or "") or normalized or ""
-        base = options or AgentOptions()
-        if tools is not None and base.tools is not None:
-            raise ValueError(
-                "Agent.from_model: pass tools either as tools= or via "
-                "options.tools, not both"
-            )
-        if isinstance(tools, ToolRegistry):
-            registry: ToolRegistry | None = tools
-        elif tools is not None:
-            registry = ToolRegistry()
-            seen: set[str] = set()
-            for func in tools:
-                metadata = getattr(func, "__novakit_tool__", None) or {}
-                tool_name = metadata.get("name", "") or getattr(func, "__name__", "")
-                if not tool_name:
-                    raise ValueError(
-                        "Agent.from_model: tool functions must be named or "
-                        "@tool-decorated"
-                    )
-                if tool_name in seen:
-                    raise ValueError(f"Agent.from_model: duplicate tool {tool_name!r}")
-                seen.add(tool_name)
-                registry.register(func)
-        else:
-            registry = base.tools
-        prompt = system_prompt or ""
-        base_prompt = base.system_prompt or ""
-        if prompt and base_prompt:
-            raise ValueError(
-                "Agent.from_model: pass system_prompt either directly or via "
-                "options.system_prompt, not both"
-            )
-        merged = replace(base, system_prompt=prompt or base_prompt, tools=registry)
-        return cls(
-            CoreAgentConfig(
-                model=bare, provider=provider_name, max_iterations=max_iterations
-            ),
-            llm,
-            options=merged,
+        return build_from_model(
+            cls,
+            model,
+            llm=llm,
+            provider_options=provider_options,
+            providers=providers,
+            tools=tools,
+            system_prompt=system_prompt,
+            max_iterations=max_iterations,
+            options=options,
         )
 
     @classmethod
@@ -656,15 +453,16 @@ class Agent:
         Returns:
             True when a pending request was found and resolved.
         """
-        if self._approval is None:
-            return False
-        return self._approval.resolve(approval_request_id, approved, remember)
+        return self._dispatcher.resolve_approval(
+            approval_request_id, approved, remember, approval=self._approval
+        )
 
+    # Compatibility shims: tests and hosts call these private steps on the
+    # agent, so they stay as one-line delegations to the collaborator. New
+    # behaviour belongs on the collaborator, not on a new shell here.
     async def _stop_if_aborted(self) -> dict[str, Any] | None:
         """Return a done payload when execution should stop."""
-        if self._abort_event.is_set():
-            return _done_payload("stopped", "Stopped by user")
-        return None
+        return await self._runner._stop_if_aborted()
 
     def _reset_guardrails(self) -> None:
         """Scope loop observations to the request that is about to run."""
@@ -708,21 +506,9 @@ class Agent:
         Args:
             data: Raw approval payload built by the tool behavior.
         """
-        await self._events.emit(AgentEvent.APPROVAL_REQUIRED, data)
-        handler = self._approval_handler
-        if handler is None or self._approval is None:
-            return
-        try:
-            request = ApprovalRequest.from_dict(data)
-        except ValueError:
-            log.error("approval payload has no request id; skipping handler")
-            return
-        task = asyncio.create_task(
-            self._run_approval_handler(handler, request),
-            name=f"approval_{request.id}",
+        await self._dispatcher.emit_approval(
+            data, approval=self._approval, handler=self._approval_handler
         )
-        self._approval_tasks.add(task)
-        task.add_done_callback(self._approval_tasks.discard)
 
     async def _run_approval_handler(
         self,
@@ -735,25 +521,9 @@ class Agent:
             handler: Programmatic verdict callback from ``AgentOptions``.
             request: Typed request the handler decides on.
         """
-        try:
-            approved = await handler(request)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.error(
-                "approval handler failed for request %s; denying",
-                request.id,
-                exc_info=True,
-            )
-            approved = False
-        try:
-            self.resolve_approval(request.id, bool(approved))
-        except Exception:
-            log.error(
-                "approval resolve failed for request %s",
-                request.id,
-                exc_info=True,
-            )
+        await self._dispatcher.run_approval_handler(
+            handler, request, approval=self._approval
+        )
 
     async def chat_stream(
         self,
@@ -837,21 +607,19 @@ class Agent:
             ValueError: If regeneration is requested without a user turn.
             MissingProviderError: If the agent has no LLM provider.
         """
-        async for event, data in self.chat_stream(
-            user_input,
-            session_id=session_id,
-            attachments=attachments,
-            workspace_dir=workspace_dir,
-            project_id=project_id,
-            message_variant=message_variant,
-            display_text=display_text,
-            regenerate=regenerate,
+        async for typed in typed_stream(
+            self.chat_stream(
+                user_input,
+                session_id=session_id,
+                attachments=attachments,
+                workspace_dir=workspace_dir,
+                project_id=project_id,
+                message_variant=message_variant,
+                display_text=display_text,
+                regenerate=regenerate,
+            ),
+            include_lifecycle=include_lifecycle,
         ):
-            typed = map_frame(event, data)
-            if typed is None:
-                if include_lifecycle:
-                    yield RawEvent(event=event, data=data)
-                continue
             yield typed
 
     async def _stream_request(
@@ -866,15 +634,9 @@ class Agent:
         Shared by ``chat_stream`` (streaming) and ``run`` (one-shot): both
         observe identical frames, and only ``run`` passes a stats collector.
         """
-        if self.llm is None:
-            raise MissingProviderError("Agent has no LLM provider")
-        self._abort_event.clear()
-        self._reset_guardrails()
-        self.state.overflow_recovered = False
-        prepared = await self._prepare_request(user_input, session_id, options)
-        async for frame in self._start_request(prepared):
-            yield frame
-        async for frame in self._run_request(prepared, stats=stats):
+        async for frame in self._runner.stream_request(
+            user_input, session_id, options, stats
+        ):
             yield frame
 
     async def run(
@@ -909,62 +671,12 @@ class Agent:
             MissingProviderError: If the agent has no LLM provider; raised
                 before any session is created or message written.
         """
-        stats = _RunStats()
-        tracker = _ToolCallTracker()
-        resolved_session: str | None = None
-        text: str | None = None
-        stop_reason = ""
-        error: ErrorInfo | None = None
+        collector = RunCollector()
         async for event, data in self._stream_request(
-            user_input, session_id, ChatOptions(), stats
+            user_input, session_id, ChatOptions(), collector.stats
         ):
-            if event is AgentEvent.SESSION:
-                if isinstance(data, str):
-                    resolved_session = data
-            elif event is AgentEvent.TOOL_CALL:
-                tracker.add_call(data.id, data.name, data.arguments)
-            elif event is AgentEvent.TOOL_RESULT:
-                payload = data if isinstance(data, dict) else {}
-                result = payload.get("result")
-                tracker.add_result(
-                    str(payload.get("tool_call_id") or ""),
-                    getattr(result, "content", ""),
-                    bool(getattr(result, "success", False)),
-                )
-            elif event is AgentEvent.DONE:
-                payload = data if isinstance(data, dict) else {}
-                reason = payload.get("reason", "")
-                stop_reason = reason if isinstance(reason, str) else ""
-                content = payload.get("content")
-                text = content if isinstance(content, str) else None
-            elif event is AgentEvent.ERROR:
-                payload = data if isinstance(data, dict) else {}
-                reason = payload.get("reason", "error")
-                reason = reason if isinstance(reason, str) else "error"
-                message = payload.get("message", "")
-                message = message if isinstance(message, str) else ""
-                stop_reason = (
-                    "max_iterations" if reason == "max_iterations" else "error"
-                )
-                error = ErrorInfo(reason=reason, message=message)
-        usage = stats.build()
-        cost: float | None = None
-        if price_lookup is not None:
-            cost = estimate_cost_from_prices(
-                price_lookup(self.config.model),
-                usage.tokens_input,
-                usage.tokens_output,
-                usage.cache_read_tokens,
-            )
-        return RunResult(
-            text=text,
-            session_id=resolved_session,
-            stop_reason=stop_reason,
-            usage=usage,
-            tool_calls=tracker.records,
-            cost=cost,
-            error=error,
-        )
+            collector.observe(event, data)
+        return collector.finish(price_lookup=price_lookup, model=self.config.model)
 
     def conversation(self, session_id: str | None = None) -> Conversation:
         """Bind this agent to a session id for back-and-forth turns.
@@ -985,103 +697,14 @@ class Agent:
         options: ChatOptions,
     ) -> PreparedRequest:
         """Resolve the session and build the user message without emitting events."""
-        current_session = await self.session_service.resolve_session(
-            session_id,
-            "" if options.regenerate else user_input,
-            options.workspace_dir,
-            options.project_id,
-        )
-        resolved_session_id = current_session.id
-        self.messaging.apply_active_workspace(current_session)
-
-        stale_ids: list[str] = []
-        user_message: Message | None = None
-        if options.regenerate:
-            history = await self.session.get_messages()
-            index = next(
-                (
-                    position
-                    for position in range(len(history) - 1, -1, -1)
-                    if history[position].role == "user"
-                    and not history[position].summary
-                ),
-                None,
-            )
-            if index is None:
-                raise ValueError("No user message to regenerate.")
-            user_message = history[index]
-            stale_ids = [message.id for message in history[index + 1 :]]
-            message_text = user_message.content
-            image_data = user_message.images or []
-            display = decode_display_text(user_message.data) or message_text
-            resolved_input = display
-        else:
-            message_text, image_data, display = await asyncio.to_thread(
-                build_user_message,
-                user_input,
-                options.attachments,
-                options.display_text,
-            )
-            resolved_input = user_input
-
-        return PreparedRequest(
-            current_session=current_session,
-            session_id=resolved_session_id,
-            user_input=resolved_input,
-            message_text=message_text,
-            image_data=image_data,
-            display=display,
-            user_message=user_message,
-            stale_ids=stale_ids,
-            regenerate=options.regenerate,
-            attachment_count=len(options.attachments or []),
-            message_variant=options.message_variant,
-        )
+        return await self._runner._prepare_request(user_input, session_id, options)
 
     async def _start_request(
         self, prepared: PreparedRequest
     ) -> AsyncGenerator[AgentEventFrame, None]:
         """Announce and persist the user message, then open a host checkpoint."""
-        yield AgentEvent.SESSION, prepared.session_id
-        await self._events.emit(AgentEvent.START, prepared.user_input)
-        yield AgentEvent.START, prepared.user_input
-
-        log.info(
-            "[Session %s] Chat start agent=%s provider=%s model=%s workspace=%s "
-            "input_chars=%d attachments=%d regenerate=%s",
-            prepared.session_id,
-            self.agent_key,
-            self.effective_provider,
-            self.config.model,
-            self.state.workspace or "",
-            len(prepared.message_text),
-            prepared.attachment_count,
-            prepared.regenerate,
-        )
-        user_message = prepared.user_message
-        if prepared.regenerate:
-            if prepared.stale_ids:
-                await self.session.rollback_messages(
-                    prepared.stale_ids, session_id=prepared.session_id
-                )
-        else:
-            user_message = await self.session.add_message(
-                role="user",
-                content=prepared.message_text,
-                images=prepared.image_data or None,
-                variant=prepared.message_variant,
-                data=encode_display_text(prepared.display, prepared.message_text),
-            )
-        if user_message is None:
-            raise RuntimeError("chat turn has no user message")
-        maybe_awaitable = self._begin_turn(
-            session_id=prepared.session_id,
-            checkpoint_id=user_message.id,
-            label=prepared.display or prepared.message_text,
-            workspace=self.state.workspace,
-        )
-        if inspect.isawaitable(maybe_awaitable):
-            await maybe_awaitable
+        async for frame in self._runner._start_request(prepared):
+            yield frame
 
     async def _drain_steer_inbox(self, session_id: str) -> dict[str, Any] | None:
         """Poll the host inbox once and persist anything it returns.
@@ -1094,173 +717,14 @@ class Agent:
             A missing port, a set abort flag, an empty inbox, and a failing
             port all return None so the caller keeps its existing path.
         """
-        if self._poll_inbox is None or self._abort_event.is_set():
-            return None
-        try:
-            injected = await self._poll_inbox(session_id)
-        except Exception:
-            log.exception("[Session %s] poll_inbox failed; ending turn", session_id)
-            return None
-        if not injected:
-            return None
-        message_ids: list[str] = []
-        texts: list[str] = []
-        displays: list[str] = []
-        injected_messages: list[dict[str, Any]] = []
-        for item in injected:
-            stored = await self.session.add_message(
-                role="user",
-                content=item.content,
-                images=item.images,
-                variant="steer",
-                data=encode_display_text(item.display_text, item.content),
-            )
-            message_ids.append(stored.id)
-            texts.append(item.content)
-            displays.append(item.display_text or item.content)
-            injected_messages.append(
-                {
-                    "id": stored.id,
-                    "content": item.content,
-                    "display_text": item.display_text or item.content,
-                }
-            )
-        payload = {
-            "message_ids": message_ids,
-            "messages": injected_messages,
-            "count": len(message_ids),
-            "text": "\n\n".join(texts),
-            "display_text": "\n\n".join(displays),
-        }
-        await self._events.emit(AgentEvent.STEER, payload)
-        return payload
+        return await self._runner._drain_steer_inbox(session_id)
 
     async def _run_request(
         self, prepared: PreparedRequest, stats: _RunStats | None = None
     ) -> AsyncGenerator[AgentEventFrame, None]:
         """Run compaction and model/tool turns until the request terminates."""
-        session_id = prepared.session_id
-        current_session = prepared.current_session
-        tool_schemas = (
-            self.tool_registry.get_schema() if self.tool_registry.tools else None
-        )
-        session_messages = await self.session.get_messages()
-        run_group_id = uuid.uuid4().hex
-        turn_count = 0
-        request_tool_calls = 0
-        request_messages_before = len(session_messages)
-        await self.session_service.record_session_route()
-
-        for _ in range(self.config.max_iterations):
-            turn_count += 1
-            if turn_count > 1:
-                session_messages = await self.session.get_messages()
-
-            llm = self.llm
-            if llm is None:
-                raise MissingProviderError("Agent has no LLM provider")
-            if self._compactor is not None:
-                try:
-                    async for event, data in self._compactor.maybe_compact(
-                        session_messages,
-                        current_session,
-                        llm,
-                        self._events.emit,
-                        tools=tool_schemas,
-                    ):
-                        yield event, data
-                except CompactionError as error:
-                    log.error("[Session %s] Compaction failed: %s", session_id, error)
-                    yield (
-                        AgentEvent.ERROR,
-                        _error_payload("compaction_error", str(error)),
-                    )
-                    return
-                if self._compactor.compacted:
-                    session_messages = await self.session.get_messages()
-
-            log.info("[Turn %d] Start", turn_count)
-            await self._events.emit(AgentEvent.TURN_START, {"turn": turn_count})
-            yield AgentEvent.TURN_START, {"turn": turn_count}
-
-            done_payload = None
-            retry_after_compaction = False
-            turn_tool_calls = 0
-            async for event, data in self._run_turn(
-                turn_count,
-                tool_schemas,
-                group_id=run_group_id,
-                loaded_messages=session_messages,
-                stats=stats,
-            ):
-                if event == AgentEvent.TOOL_CALL:
-                    turn_tool_calls += 1
-                if event == AgentEvent.DONE:
-                    done_payload = data
-                elif event == AgentEvent.ERROR:
-                    message = data.get("message") if isinstance(data, dict) else data
-                    if self.session_service.try_overflow_recovery(message):
-                        retry_after_compaction = True
-                        break
-                    log.error(
-                        "[Session %s] Agent error: %s",
-                        session_id,
-                        message,
-                    )
-                    yield event, data
-                    return
-                else:
-                    yield event, data
-
-            if retry_after_compaction:
-                log.info(
-                    "[Turn %d] End (rejected as too large; retrying after compaction)",
-                    turn_count,
-                )
-                await self._events.emit(AgentEvent.TURN_END, {"turn": turn_count})
-                yield AgentEvent.TURN_END, {"turn": turn_count}
-                steer_payload = await self._drain_steer_inbox(session_id)
-                if steer_payload is not None:
-                    yield AgentEvent.STEER, steer_payload
-                continue
-
-            log.info("[Turn %d] End", turn_count)
-            await self._events.emit(AgentEvent.TURN_END, {"turn": turn_count})
-            yield AgentEvent.TURN_END, {"turn": turn_count}
-            request_tool_calls += turn_tool_calls
-
-            # Step boundary: deliver steers after every model/tool turn, not
-            # only when the model would otherwise finish. A completed turn
-            # with pending steers continues instead of emitting DONE; a
-            # tool-only turn (done_payload is None) just carries them into
-            # the next iteration, which reloads the session messages.
-            reason = (
-                done_payload.get("reason", "") if isinstance(done_payload, dict) else ""
-            )
-            if done_payload is None or reason == "completed":
-                steer_payload = await self._drain_steer_inbox(session_id)
-                if steer_payload is not None:
-                    yield AgentEvent.STEER, steer_payload
-                    if done_payload is not None:
-                        continue
-
-            if done_payload is not None:
-                log.info("[Session %s] Done reason=%s", session_id, reason)
-                if reason in ("completed", "requires_input"):
-                    self.background.maybe_schedule_memory_review(
-                        count_user_turns(session_messages)
-                    )
-                await self.background.schedule_request_learning(
-                    request_tool_calls, request_messages_before
-                )
-                await self._events.emit(AgentEvent.DONE, done_payload)
-                yield AgentEvent.DONE, done_payload
-                return
-
-        error_payload = _error_payload("max_iterations", "Maximum iterations reached")
-        await self._events.emit(AgentEvent.ERROR, error_payload)
-        log.warning("[Turn %d] Maximum iterations reached", turn_count)
-        yield AgentEvent.ERROR, error_payload
+        async for frame in self._runner._run_request(prepared, stats=stats):
+            yield frame
 
     async def _run_turn(
         self,
@@ -1271,51 +735,14 @@ class Agent:
         stats: _RunStats | None = None,
     ) -> AsyncGenerator[AgentEventFrame, None]:
         """Run one model response and any tool calls it requested."""
-        stop_payload = await self._stop_if_aborted()
-        if stop_payload:
-            yield AgentEvent.DONE, stop_payload
-            return
-
-        from novakit.agent.llm_stream import TurnOutcome, TurnStreamReader
-
-        reader = TurnStreamReader(
-            emit=self._events.emit,
-            stop_if_aborted=self._stop_if_aborted,
-            turn_count=turn_count,
-        )
-        async for event, data in reader.consume(
-            await self._start_completion_stream(
-                turn_count, tool_schemas, loaded_messages
-            )
+        async for frame in self._runner._run_turn(
+            turn_count,
+            tool_schemas,
+            group_id=group_id,
+            loaded_messages=loaded_messages,
+            stats=stats,
         ):
-            if event == AgentEvent.ERROR:
-                await self.session_service.persist_failed_turn(reader, group_id)
-            yield event, data
-        if stats is not None:
-            stats.add(
-                reader.tokens_input, reader.tokens_output, reader.cache_read_tokens
-            )
-        if reader.outcome is not TurnOutcome.CONTINUE:
-            return
-
-        stop_payload = await self._stop_if_aborted()
-        if stop_payload:
-            yield AgentEvent.DONE, stop_payload
-            return
-        tool_calls = self._executable_tool_calls(
-            reader.collected_tool_calls(), turn_count
-        )
-        self.normalize_tool_arguments(tool_calls)
-        await self.session_service.persist_assistant_message(
-            reader, tool_calls, group_id
-        )
-        if not tool_calls:
-            payload = _done_payload("completed", reader.final_content)
-            yield AgentEvent.DONE, payload
-            return
-
-        async for event, data in self._invoke_tools(tool_calls, group_id, turn_count):
-            yield event, data
+            yield frame
 
     async def _start_completion_stream(
         self,
@@ -1324,66 +751,17 @@ class Agent:
         loaded_messages: list | None,
     ) -> AsyncGenerator[ChatStreamEvent, None]:
         """Build provider messages and open one model stream."""
-        messages = await self.messaging.build_messages(loaded_messages=loaded_messages)
-        current_session = self.session.get_current_session()
-        session_id = current_session.id if current_session else None
-        llm = self.llm
-        if llm is None:
-            raise MissingProviderError("Agent has no LLM provider")
-        log.info(
-            "[Turn %d] Calling model=%s, tools=%d",
-            turn_count,
-            self.config.model,
-            len(tool_schemas) if tool_schemas else 0,
-        )
-        return llm.chat_stream(
-            messages=messages,
-            model=self.config.model,
-            tools=tool_schemas,
-            abort_event=self._abort_event,
-            session_id=session_id,
-            reasoning_effort=self.config.reasoning_effort,
+        return await self._runner._start_completion_stream(
+            turn_count, tool_schemas, loaded_messages
         )
 
     def normalize_tool_arguments(self, tool_calls: list) -> None:
         """Repair model-supplied tool arguments before persistence or execution."""
-        for tool_call in tool_calls:
-            name = getattr(tool_call, "name", None)
-            raw = getattr(tool_call, "arguments", None)
-            if not name or not isinstance(raw, str) or not raw:
-                continue
-            try:
-                arguments = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(arguments, dict):
-                continue
-            try:
-                normalized = self.tool_registry.behavior_for(name).normalize_input(
-                    arguments
-                )
-            except Exception:
-                log.exception(
-                    "normalize_input failed for tool %s; keeping raw arguments", name
-                )
-                continue
-            if normalized != arguments:
-                tool_call.arguments = json.dumps(normalized, ensure_ascii=False)
+        repair_tool_arguments(self.tool_registry, tool_calls)
 
     def _executable_tool_calls(self, tool_calls: list, turn_count: int) -> list:
         """Drop calls whose arguments cannot be parsed before execution."""
-        executable = []
-        for tool_call in tool_calls:
-            if has_parsable_arguments(tool_call):
-                executable.append(tool_call)
-            else:
-                log.warning(
-                    "[Turn %d] Skipping tool call %s with invalid JSON arguments: %r",
-                    turn_count,
-                    tool_call.name,
-                    tool_call.arguments,
-                )
-        return executable
+        return self._runner._executable_tool_calls(tool_calls, turn_count)
 
     async def _invoke_tools(
         self,
@@ -1392,25 +770,8 @@ class Agent:
         turn_count: int,
     ) -> AsyncGenerator[AgentEventFrame, None]:
         """Execute one model turn's tool calls and forward their event frames."""
-        llm = self.llm
-        if llm is None:
-            raise MissingProviderError("Agent has no LLM provider")
-        invoker = ToolInvoker(
-            registry=self.tool_registry,
-            session=self.session,
-            approval=self._approval,
-            guardrails=self._guardrails,
-            llm=llm,
-            model=self.config.model,
-            provider=self.effective_provider,
-            abort_event=self._abort_event,
-            emit=self._events.emit,
-            emit_approval=self._emit_approval,
-            stop_if_aborted=self._stop_if_aborted,
-            turn_count=turn_count,
-        )
-        async for event, data in invoker.run(tool_calls, group_id=group_id):
-            yield event, data
+        async for frame in self._runner._invoke_tools(tool_calls, group_id, turn_count):
+            yield frame
 
     def register_tool(self, func: Callable, name: str | None = None) -> None:
         """Register one tool for this agent.
@@ -1434,26 +795,7 @@ class Agent:
             FileNotFoundError: When the session does not exist.
             RuntimeError: When no provider is configured.
         """
-        if not await self.session.load_session(session_id):
-            raise FileNotFoundError(f"Session {session_id} not found")
-        current = self.session.get_current_session()
-        if current is None:
-            raise FileNotFoundError(f"Session {session_id} not found")
-        if self.llm is None:
-            raise RuntimeError("Agent has no LLM provider to compact with")
-        if self._compactor is None:
-            return {"compacted": False}
-        messages = await self.session.get_messages()
-        self._compactor.force_next = True
-        async for _event, _payload in self._compactor.maybe_compact(
-            messages,
-            current,
-            self.llm,
-            self._events.emit,
-            tools=self.tool_registry.get_schema() if self.tool_registry.tools else None,
-        ):
-            pass
-        return {"compacted": self._compactor.compacted}
+        return await self._runner.compact_now(session_id)
 
 
 __all__ = [
@@ -1470,5 +812,4 @@ __all__ = [
     "RunResult",
     "RunUsage",
     "ToolCallRecord",
-    "build_user_message",
 ]

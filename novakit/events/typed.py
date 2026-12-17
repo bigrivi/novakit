@@ -17,10 +17,11 @@ frames with no dedicated type (``START`` today, plus any future event) map to
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
-from novakit.events import AgentEvent
+from novakit.events import AgentEvent, AgentEventFrame
 from novakit.tools.approval import ApprovalRequest
 
 if TYPE_CHECKING:
@@ -351,6 +352,36 @@ def map_frame(event: AgentEvent, data: object) -> TypedAgentEvent | None:
             return RawEvent(event=event, data=data)
 
 
+async def typed_stream(
+    frames: AsyncGenerator[AgentEventFrame, None],
+    *,
+    include_lifecycle: bool = False,
+) -> AsyncGenerator[TypedAgentEvent, None]:
+    """Yield typed events for a raw frame stream.
+
+    Maps every frame with :func:`map_frame`; lifecycle markers (which map to
+    ``None``) are dropped unless ``include_lifecycle`` surfaces them as
+    :class:`RawEvent`. ``SESSION`` always surfaces as ``SessionStarted``
+    because it never maps to ``None``.
+
+    Args:
+        frames: Raw ``(AgentEvent, data)`` frames in wire order.
+        include_lifecycle: Yield render-channel markers as ``RawEvent``
+            instead of skipping them.
+
+    Yields:
+        Typed events in wire order; frames with no dedicated type surface
+        as ``RawEvent``.
+    """
+    async for event, data in frames:
+        typed = map_frame(event, data)
+        if typed is None:
+            if include_lifecycle:
+                yield RawEvent(event=event, data=data)
+            continue
+        yield typed
+
+
 __all__ = [
     "LIFECYCLE_EVENTS",
     "ApprovalHeartbeat",
@@ -372,4 +403,5 @@ __all__ = [
     "ToolResultEvent",
     "TypedAgentEvent",
     "map_frame",
+    "typed_stream",
 ]

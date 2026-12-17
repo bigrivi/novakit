@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+
 import pytest
 
 from novakit import Agent, AgentConfig, AgentOptions
@@ -32,6 +34,7 @@ from novakit.events.typed import (
     ToolInputStart,
     ToolResultEvent,
     map_frame,
+    typed_stream,
 )
 from novakit.llm import ToolCall, ToolResult
 from novakit.llm.provider import (
@@ -227,6 +230,46 @@ def test_map_frame_compaction_approval_and_raw() -> None:
     assert map_frame(AgentEvent.APPROVAL_HEARTBEAT, None) == ApprovalHeartbeat()
     start = map_frame(AgentEvent.START, "hello")
     assert start == RawEvent(event=AgentEvent.START, data="hello")
+
+
+@pytest.mark.asyncio
+async def test_typed_stream_drops_lifecycle_by_default() -> None:
+    # Arrange: a session, one lifecycle marker, content, and DONE.
+    async def frames() -> AsyncGenerator[AgentEventFrame, None]:
+        yield AgentEvent.SESSION, "s1"
+        yield AgentEvent.TURN_START, {"turn": 1}
+        yield AgentEvent.TEXT_DELTA, "hi"
+        yield AgentEvent.DONE, {"reason": "completed", "content": "hi"}
+
+    # Act.
+    typed = [event async for event in typed_stream(frames())]
+    # Assert: the marker drops; SESSION still surfaces as SessionStarted.
+    assert [type(event) for event in typed] == [
+        SessionStarted,
+        TextDelta,
+        Done,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_typed_stream_includes_lifecycle_when_opted_in() -> None:
+    # Arrange: same frames as the default-drop case.
+    async def frames() -> AsyncGenerator[AgentEventFrame, None]:
+        yield AgentEvent.SESSION, "s1"
+        yield AgentEvent.TURN_START, {"turn": 1}
+        yield AgentEvent.TEXT_DELTA, "hi"
+        yield AgentEvent.DONE, {"reason": "completed", "content": "hi"}
+
+    # Act.
+    typed = [event async for event in typed_stream(frames(), include_lifecycle=True)]
+    # Assert: the marker surfaces as RawEvent; content mapping is unchanged.
+    assert [type(event) for event in typed] == [
+        SessionStarted,
+        RawEvent,
+        TextDelta,
+        Done,
+    ]
+    assert typed[1] == RawEvent(event=AgentEvent.TURN_START, data={"turn": 1})
 
 
 @pytest.mark.asyncio

@@ -329,6 +329,33 @@ async def test_cancelled_handler_leaves_request_pending() -> None:
 
 
 @pytest.mark.asyncio
+async def test_run_approval_handler_shim_forwards_to_dispatcher() -> None:
+    # Arrange: a recording manager rebound after construction.
+    class _RecordResolve(InMemoryApprovalManager):
+        def __init__(self) -> None:
+            super().__init__()
+            self.calls: list[tuple[str, bool]] = []
+
+        def resolve(self, req_id: str, approved: bool, remember: bool = False) -> bool:
+            self.calls.append((req_id, approved))
+            return super().resolve(req_id, approved, remember)
+
+    async def approve(request: ApprovalRequest) -> bool:
+        return True
+
+    agent, _, _ = _make_agent(_ScriptedProvider([[TextDelta(content="ok")]]), approve)
+    recorder = _RecordResolve()
+    agent._approval = recorder
+    request_id = recorder.pre_request("run demo", session_id="")
+    # Act: call the agent-level shim directly.
+    await agent._run_approval_handler(
+        approve, ApprovalRequest.from_dict({"id": request_id})
+    )
+    # Assert: the verdict went through the rebound manager exactly once.
+    assert recorder.calls == [(request_id, True)]
+
+
+@pytest.mark.asyncio
 async def test_resolve_failure_is_logged_not_raised() -> None:
     # Arrange: a manager whose resolve blows up.
     class _BoomResolve(InMemoryApprovalManager):
