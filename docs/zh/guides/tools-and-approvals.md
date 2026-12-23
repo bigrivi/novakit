@@ -27,6 +27,15 @@ registry.register(add)
 并按名称解析 MCP-backed 工具（`from_mcp`），因为针对内置工具编写的
 按参数宿主规则不适用于任意服务器的 schema。
 
+`concurrent_safe` 由回合循环强制执行。工具调用的参数一旦在流中完整，
+就会立即开始执行：`concurrent_safe=True` 的调用可以并发重叠；
+`concurrent_safe=False` 的调用会等待当前活动调用结束，独占执行，
+并阻塞之后的调用直到它完成。宿主还可通过
+`AgentPorts(max_tool_concurrency=...)` 给重叠数量设上限：None 为不限，
+1 为完全串行。`TOOL_CALL`/`TOOL_RESULT` 事件仍实时发出，
+对应的工具消息会先缓冲，待 assistant 消息落库后按声明顺序写入，
+保持 assistant 与 tool 的配对关系。
+
 用 `register_direct(..., codemode=True)` 注册仅宿主可见的工具：它仍可
 通过 `get()`/`call()` 执行，且 `ToolRegistry(source=...)` 拷贝会保留该
 标志，但 `get_schema()` 不会把它暴露给模型。`codemode` 只是模型可见性，

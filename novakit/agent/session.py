@@ -158,18 +158,30 @@ class AgentSession:
         self,
         reader: TurnStreamReader,
         group_id: str | None,
+        tool_calls: list | None = None,
     ) -> None:
-        """Keep text produced before a failed model turn.
+        """Keep text and completed tool calls produced before a failed turn.
 
         Args:
             reader: Finished reader containing partial text and failure details.
             group_id: Tool-call group the turn belongs to, if any.
+            tool_calls: Calls already announced before the stream failed.
         """
-        if reader.outcome is not TurnOutcome.FAILED or not reader.content:
+        calls = tool_calls or []
+        if reader.outcome is not TurnOutcome.FAILED or (
+            not reader.content and not calls
+        ):
             return
         await self.ctx.session.add_message(
             role="assistant",
             content=reader.content,
+            tool_calls=[
+                tool_call.model_dump()
+                if hasattr(tool_call, "model_dump")
+                else tool_call
+                for tool_call in calls
+            ]
+            or None,
             reasoning_content=reader.reasoning or None,
             group_id=group_id,
             reasoning_elapsed_ms=reader.reasoning_elapsed_ms,

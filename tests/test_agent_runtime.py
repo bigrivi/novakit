@@ -120,6 +120,7 @@ def test_constructor_delegates_all_state_to_runtime_initializer() -> None:
         "_begin_turn",
         "_approval_handler",
         "_poll_inbox",
+        "_max_tool_concurrency",
         "_dispatcher",
         "_approval_tasks",
         "_abort_event",

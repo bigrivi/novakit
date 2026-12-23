@@ -202,6 +202,7 @@ class Agent:
                 begin_turn=ports.begin_turn or _noop_begin_turn,
                 approval_handler=resolved.approval_handler,
                 poll_inbox=ports.poll_inbox,
+                max_tool_concurrency=ports.max_tool_concurrency,
             ),
             parent_agent=resolved.parent_agent,
             depth=resolved.depth,
@@ -220,7 +221,15 @@ class Agent:
             dependencies: Services and objects prepared by the composition root.
             parent_agent: In-memory parent used by hierarchy lookups.
             depth: Delegation depth for spawn limits.
+
+        Raises:
+            ValueError: When ``max_tool_concurrency`` is set below 1.
         """
+        if (
+            dependencies.max_tool_concurrency is not None
+            and dependencies.max_tool_concurrency < 1
+        ):
+            raise ValueError("max_tool_concurrency must be at least 1 or None")
         self.config = dependencies.config
         self.agent_key = dependencies.agent_key
         self.llm = dependencies.llm
@@ -246,6 +255,7 @@ class Agent:
         self._begin_turn = dependencies.begin_turn
         self._approval_handler = dependencies.approval_handler
         self._poll_inbox = dependencies.poll_inbox
+        self._max_tool_concurrency = dependencies.max_tool_concurrency
         self._dispatcher = ApprovalDispatcher(events=dependencies.events)
         # Live view: the dispatcher owns task lifetime; this alias keeps
         # historical reads of the task set (tests, host introspection) working.

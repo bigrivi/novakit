@@ -220,10 +220,11 @@ def test_feed_tool_call_start_and_call() -> None:
         "done": False,
     }
 
-    events = list(parser.feed(event, acc))
+    assert list(parser.feed(event, acc)) == [ToolInputStart(id="call_0", name="read")]
+    done_events = list(parser.feed({"done": True}, acc))
 
-    assert events == [
-        ToolInputStart(id="call_0", name="read"),
+    assert done_events == [
+        ToolInputEnd(id="call_0", name="read"),
         ToolCall(id="call_0", name="read", arguments='{"p": 1}'),
     ]
 
@@ -240,7 +241,8 @@ def test_feed_tool_call_dict_arguments_are_dumped() -> None:
         "done": False,
     }
 
-    events = list(parser.feed(event, acc))
+    list(parser.feed(event, acc))
+    events = list(parser.feed({"done": True}, acc))
 
     call = next(e for e in events if isinstance(e, ToolCall))
     assert json.loads(call.arguments) == {"p": 1}
@@ -256,7 +258,8 @@ def test_feed_tool_call_invalid_json_arguments_kept_raw() -> None:
         "done": False,
     }
 
-    events = list(parser.feed(event, acc))
+    list(parser.feed(event, acc))
+    events = list(parser.feed({"done": True}, acc))
 
     call = next(e for e in events if isinstance(e, ToolCall))
     assert call.arguments == "{bad"
@@ -279,10 +282,11 @@ def test_feed_tool_call_non_object_arguments_replace_state() -> None:
     }
 
     list(parser.feed(first, acc))
-    events = list(parser.feed(second, acc))
+    assert list(parser.feed(second, acc)) == []
+    events = list(parser.feed({"done": True}, acc))
 
-    assert [type(e) for e in events] == [ToolCall]
-    assert events[0].arguments == "42"
+    assert [type(e) for e in events] == [ToolInputEnd, ToolCall]
+    assert events[1].arguments == "42"
 
 
 def test_feed_tool_call_recovers_after_corrupt_stored_arguments() -> None:
@@ -302,10 +306,11 @@ def test_feed_tool_call_recovers_after_corrupt_stored_arguments() -> None:
     }
 
     list(parser.feed(first, acc))
-    events = list(parser.feed(second, acc))
+    assert list(parser.feed(second, acc)) == []
+    events = list(parser.feed({"done": True}, acc))
 
-    assert [type(event) for event in events] == [ToolCall]
-    assert json.loads(events[0].arguments) == {"a": 1}
+    assert [type(event) for event in events] == [ToolInputEnd, ToolCall]
+    assert json.loads(events[1].arguments) == {"a": 1}
 
 
 def test_feed_same_index_merges_arguments_and_starts_once() -> None:
@@ -328,10 +333,11 @@ def test_feed_same_index_merges_arguments_and_starts_once() -> None:
 
     first_events = list(parser.feed(first, acc))
     second_events = list(parser.feed(second, acc))
+    done_events = list(parser.feed({"done": True}, acc))
 
     assert sum(isinstance(e, ToolInputStart) for e in first_events) == 1
-    assert not any(isinstance(e, ToolInputStart) for e in second_events)
-    call = next(e for e in second_events if isinstance(e, ToolCall))
+    assert second_events == []
+    call = next(e for e in done_events if isinstance(e, ToolCall))
     assert json.loads(call.arguments) == {"a": 1, "b": 2}
 
 
@@ -361,7 +367,10 @@ def test_feed_done_ends_each_started_tool_once() -> None:
     first = list(parser.feed({"message": {"content": ""}, "done": True}, acc))
     second = list(parser.feed({"done": True}, acc))
 
-    assert first == [ToolInputEnd(id="call_0", name="f")]
+    assert first == [
+        ToolInputEnd(id="call_0", name="f"),
+        ToolCall(id="call_0", name="f", arguments="{}"),
+    ]
     assert second == []
 
 

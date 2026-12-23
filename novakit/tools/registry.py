@@ -206,8 +206,9 @@ def tool(
             registers with an empty schema, which changes the schema older
             tools without ``parameters`` expose (previously empty, now real).
         read_only: Whether the tool only reads state (default False).
-        concurrent_safe: Reserved flag for future parallel scheduling (S1);
-            currently recorded only and does not affect scheduling.
+        concurrent_safe: Whether calls may overlap other calls in the same
+            model response. The turn loop runs False calls exclusively;
+            ``AgentPorts.max_tool_concurrency`` bounds overlap further.
         timeout: Seconds before execution fails with a timeout result
             (default None, meaning no timeout).
         requires_approval: Whether registering the tool also binds a generic
@@ -274,7 +275,8 @@ class Tool:
     func: Callable
     params_schema: dict = field(default_factory=dict)
     read_only: bool = False
-    # Reserved for future parallel scheduling (S1); recorded only.
+    # Whether calls may overlap in one response. The turn loop enforces
+    # this flag; ``max_tool_concurrency`` bounds overlap additionally.
     concurrent_safe: bool = True
     # Seconds before ToolInvoker fails the execution with a timeout result.
     timeout_seconds: float | None = None
@@ -408,8 +410,9 @@ class ToolRegistry:
             codemode: Hide the tool from the model schema; host execution
                 via get()/call() is unaffected.
             read_only: Whether the tool only reads state (default False).
-            concurrent_safe: Reserved flag for future parallel scheduling
-                (S1); currently recorded only and does not affect scheduling.
+            concurrent_safe: Whether calls may overlap other calls in the
+                same model response; ``max_tool_concurrency`` bounds
+                overlap additionally.
             timeout: Seconds before execution fails with a timeout result
                 (default None, meaning no timeout).
             requires_approval: Whether to bind the generic approval

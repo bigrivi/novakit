@@ -80,8 +80,10 @@ What happens on `chat_stream("Hello")`:
    this `Agent` instance).
 2. It persists the user message.
 3. It builds provider messages and consumes the model stream.
-4. It persists the assistant message.
-5. It executes any requested tools, then repeats until completion, input is
+4. It executes each complete tool call as soon as its arguments arrive, running
+   independent calls concurrently and `concurrent_safe=False` calls alone.
+5. It buffers tool messages, persists the assistant message, flushes tool
+   results in declaration order, then repeats until completion, input is
    required, execution stops, or `max_iterations` is reached.
 
 ## Defaults worth knowing

@@ -4,6 +4,32 @@ All notable changes to `novakit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Streaming tool execution: complete `ToolCall` inputs are dispatched as soon
+  as a provider finishes their arguments instead of waiting for the entire
+  model response. Independent calls run concurrently and their
+  `TOOL_CALL`/`TOOL_RESULT` frames stream immediately; `concurrent_safe=False`
+  tools run exclusively, waiting for active calls and blocking later calls.
+  Hosts bound overlap with `AgentPorts.max_tool_concurrency` (None =
+  unbounded, 1 = fully serial; values below 1 raise `ValueError`).
+- Tool message persistence is deferred: live results are buffered and flushed
+  in model declaration order after the assistant message, keeping
+  assistant-to-tool pairing and history order intact across concurrent calls
+  and stream failures/cancellations.
+- `TurnStreamReader` yields `TOOL_CALL` frames when a complete call arrives
+  (including batched `Done.tool_calls`), deduplicated by call identifier.
+- Ollama's stream parser now emits a complete `ToolCall` once on its terminal
+  `done` event rather than re-emitting partial calls on every chunk.
+
+### Fixed
+
+- A provider stream failure after tool calls started stops launching new calls,
+  cancels in-flight calls, and persists the failed assistant message with the
+  announced calls plus terminal tool results.
+
 ## [0.2.4] - 2026-12-17
 
 ### Changed

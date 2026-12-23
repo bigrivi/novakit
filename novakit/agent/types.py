@@ -100,6 +100,10 @@ class AgentRuntimeDependencies:
     # Steer inbox; trailing with a default so positional construction keeps
     # working. Checked when a turn completes with reason "completed".
     poll_inbox: PollInbox | None = None
+    # Upper bound on concurrently executing tool calls in one response;
+    # trailing with a default so positional construction keeps working.
+    # None means unbounded; 1 serializes every call.
+    max_tool_concurrency: int | None = None
 
 
 @dataclass(frozen=True)

@@ -29,11 +29,12 @@ from novakit.agent.session import AgentSession, BackgroundHooks
 from novakit.agent.state import TurnState
 from novakit.agent.tool_guardrails import ToolGuardrails
 from novakit.agent.tool_invoker import ToolInvoker, has_parsable_arguments
+from novakit.agent.tool_stream import StreamingToolBatch, ToolCallEntry
 from novakit.agent.types import ChatOptions, PreparedRequest, _Messaging
 from novakit.events import AgentEvent, AgentEventFrame, EventBus
 from novakit.events import done_payload as _done_payload
 from novakit.events import error_payload as _error_payload
-from novakit.llm import ChatStreamEvent, LLMProvider
+from novakit.llm import ChatStreamEvent, LLMProvider, ToolCall
 from novakit.session.models import decode_display_text, encode_display_text
 from novakit.session.protocol import SessionProtocol
 from novakit.tools.approval import ApprovalManager
@@ -75,6 +76,7 @@ class TurnContext(Protocol):
     _abort_event: asyncio.Event
     _compactor: Compactor | None
     _poll_inbox: PollInbox | None
+    _max_tool_concurrency: int | None
     _guardrails: ToolGuardrails | None
     _approval: ApprovalManager | None
     _begin_turn: BeginTurn
@@ -384,7 +386,10 @@ class TurnRunner:
                     done_payload = data
                 elif event == AgentEvent.ERROR:
                     message = data.get("message") if isinstance(data, dict) else data
-                    if agent.session_service.try_overflow_recovery(message):
+                    if (
+                        turn_tool_calls == 0
+                        and agent.session_service.try_overflow_recovery(message)
+                    ):
                         retry_after_compaction = True
                         break
                     log.error(
@@ -455,7 +460,7 @@ class TurnRunner:
         loaded_messages: list | None = None,
         stats: _RunStats | None = None,
     ) -> AsyncGenerator[AgentEventFrame, None]:
-        """Run one model response and any tool calls it requested."""
+        """Run one model response and execute its completed tool calls live."""
         agent = self._agent
         stop_payload = await self._stop_if_aborted()
         if stop_payload:
@@ -467,39 +472,226 @@ class TurnRunner:
             stop_if_aborted=self._stop_if_aborted,
             turn_count=turn_count,
         )
-        async for event, data in reader.consume(
-            await self._start_completion_stream(
-                turn_count, tool_schemas, loaded_messages
-            )
-        ):
-            if event == AgentEvent.ERROR:
-                await agent.session_service.persist_failed_turn(reader, group_id)
-            yield event, data
+        stream = await self._start_completion_stream(
+            turn_count, tool_schemas, loaded_messages
+        )
+        output: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(maxsize=256)
+        reader_terminal: list[AgentEventFrame] = []
+        active_workers = 0
+        seen_calls: set[str] = set()
+        invoker = self._new_invoker(agent, turn_count)
+
+        async def push(item: tuple[str, Any]) -> None:
+            await output.put(item)
+
+        batch = StreamingToolBatch(
+            invoker,
+            group_id,
+            push,
+            agent._events.emit,
+            turn_count=turn_count,
+            max_concurrency=agent._max_tool_concurrency,
+        )
+
+        async def handle_tool_call(tool_call: ToolCall) -> None:
+            nonlocal active_workers
+            if batch.stop_requested:
+                return
+            if not has_parsable_arguments(tool_call):
+                log.warning(
+                    "[Turn %d] Skipping tool call %s with invalid JSON arguments: %r",
+                    turn_count,
+                    tool_call.name,
+                    tool_call.arguments,
+                )
+                return
+            identifier = tool_call.id or tool_call.name
+            if identifier and identifier in seen_calls:
+                return
+            repair_tool_arguments(agent.tool_registry, [tool_call])
+            if identifier:
+                seen_calls.add(identifier)
+            await push(("frame", (AgentEvent.TOOL_CALL, tool_call)))
+            active_workers += 1
+            try:
+                tool = agent.tool_registry.get(tool_call.name)
+                await batch.start(
+                    tool_call,
+                    concurrent_safe=bool(tool is not None and tool.concurrent_safe),
+                )
+            except Exception:
+                active_workers -= 1
+                raise
+
+        async def pump() -> None:
+            try:
+                async for event, data in reader.consume(stream):
+                    if event is AgentEvent.TOOL_CALL:
+                        await handle_tool_call(data)
+                    elif event in (AgentEvent.DONE, AgentEvent.ERROR):
+                        reader_terminal.append((event, data))
+                        if (
+                            event is AgentEvent.ERROR
+                            and batch.pending > 0
+                            and not agent._abort_event.is_set()
+                        ):
+                            # Cancel in-flight workers via the shared abort
+                            # event. It stays set: the failed turn ends the
+                            # request, and the next request clears it at
+                            # start, so a user interrupt landing in this
+                            # window can never be silently discarded.
+                            agent._abort_event.set()
+                    else:
+                        await push(("frame", (event, data)))
+            finally:
+                await push(("stream_done", None))
+
+        stream_task = asyncio.create_task(pump(), name="llm_stream_pump")
+        stream_done = False
+        closing = False
+        try:
+            while not (stream_done and active_workers == 0):
+                kind, payload = await output.get()
+                if kind == "frame":
+                    yield payload
+                elif kind == "stream_done":
+                    stream_done = True
+                elif kind == "worker_done":
+                    active_workers -= 1
+            await asyncio.gather(stream_task, return_exceptions=True)
+            await batch.join()
+        except GeneratorExit:
+            closing = True
+            raise
+        finally:
+            if closing:
+                stream_task.cancel()
+                batch.cancel_now()
+            else:
+                if not stream_task.done():
+                    stream_task.cancel()
         if stats is not None:
             stats.add(
                 reader.tokens_input, reader.tokens_output, reader.cache_read_tokens
             )
-        if reader.outcome is not TurnOutcome.CONTINUE:
+
+        entries = batch.entries
+        calls = [entry.call for entry in entries]
+        reader_error = next(
+            (data for event, data in reader_terminal if event is AgentEvent.ERROR),
+            None,
+        )
+        reader_done = next(
+            (data for event, data in reader_terminal if event is AgentEvent.DONE),
+            None,
+        )
+
+        if reader.outcome is TurnOutcome.FAILED:
+            await agent.session_service.persist_failed_turn(reader, group_id, calls)
+            await self._flush_tool_messages(entries)
+            yield (
+                AgentEvent.ERROR,
+                reader_error
+                or _error_payload("llm_error", reader.error_message or "turn failed"),
+            )
             return
 
-        stop_payload = await self._stop_if_aborted()
-        if stop_payload:
-            yield AgentEvent.DONE, stop_payload
-            return
-        tool_calls = self._executable_tool_calls(
-            reader.collected_tool_calls(), turn_count
-        )
-        repair_tool_arguments(agent.tool_registry, tool_calls)
-        await agent.session_service.persist_assistant_message(
-            reader, tool_calls, group_id
-        )
-        if not tool_calls:
-            payload = _done_payload("completed", reader.final_content)
+        if reader.outcome is TurnOutcome.STOPPED:
+            if entries:
+                await agent.session_service.persist_assistant_message(
+                    reader, calls, group_id
+                )
+                await self._flush_tool_messages(entries)
+            payload = reader_done or _done_payload("stopped", "Stopped by user")
             yield AgentEvent.DONE, payload
             return
 
-        async for event, data in self._invoke_tools(tool_calls, group_id, turn_count):
-            yield event, data
+        stop_payload = await self._stop_if_aborted()
+        if stop_payload and not entries:
+            yield AgentEvent.DONE, stop_payload
+            return
+
+        requires_input = next(
+            (
+                entry.terminal_payload
+                for entry in entries
+                if entry.terminal_payload
+                and entry.terminal_payload.get("reason") == "requires_input"
+            ),
+            None,
+        )
+        worker_stopped = next(
+            (
+                entry.terminal_payload
+                for entry in entries
+                if entry.terminal_payload
+                and entry.terminal_payload.get("reason") == "stopped"
+            ),
+            None,
+        )
+        terminal = stop_payload or worker_stopped or requires_input
+        if terminal is not None and terminal.get("reason") != "requires_input":
+            if entries:
+                await agent.session_service.persist_assistant_message(
+                    reader, calls, group_id
+                )
+                await self._flush_tool_messages(entries)
+            yield AgentEvent.DONE, terminal
+            return
+
+        await agent.session_service.persist_assistant_message(reader, calls, group_id)
+        await self._flush_tool_messages(entries)
+        if requires_input is not None:
+            yield AgentEvent.DONE, requires_input
+            return
+        if not entries:
+            yield AgentEvent.DONE, _done_payload("completed", reader.final_content)
+
+    async def _flush_tool_messages(self, entries: list[ToolCallEntry]) -> None:
+        """Persist buffered tool results in declaration order.
+
+        Args:
+            entries: Completed tool-call entries in model-declared order.
+        """
+        agent = self._agent
+        for entry in entries:
+            for record in entry.messages:
+                await agent.session.add_message(
+                    role="tool",
+                    content=record.content,
+                    tool_call_id=record.tool_call_id,
+                    images=record.images,
+                    group_id=record.group_id,
+                    error=record.error,
+                )
+
+    def _new_invoker(self, agent: TurnContext, turn_count: int) -> ToolInvoker:
+        """Build one turn-scoped tool invoker.
+
+        Args:
+            agent: Live agent view supplying tools and services.
+            turn_count: One-based turn number for diagnostics.
+
+        Returns:
+            A configured ToolInvoker.
+        """
+        llm = agent.llm
+        if llm is None:
+            raise MissingProviderError("Agent has no LLM provider")
+        return ToolInvoker(
+            registry=agent.tool_registry,
+            session=agent.session,
+            approval=agent._approval,
+            guardrails=agent._guardrails,
+            llm=llm,
+            model=agent.config.model,
+            provider=agent.effective_provider,
+            abort_event=agent._abort_event,
+            emit=agent._events.emit,
+            emit_approval=agent._emit_approval,
+            stop_if_aborted=self._stop_if_aborted,
+            turn_count=turn_count,
+        )
 
     async def _start_completion_stream(
         self,
@@ -560,23 +752,7 @@ class TurnRunner:
     ) -> AsyncGenerator[AgentEventFrame, None]:
         """Execute one model turn's tool calls and forward their event frames."""
         agent = self._agent
-        llm = agent.llm
-        if llm is None:
-            raise MissingProviderError("Agent has no LLM provider")
-        invoker = ToolInvoker(
-            registry=agent.tool_registry,
-            session=agent.session,
-            approval=agent._approval,
-            guardrails=agent._guardrails,
-            llm=llm,
-            model=agent.config.model,
-            provider=agent.effective_provider,
-            abort_event=agent._abort_event,
-            emit=agent._events.emit,
-            emit_approval=agent._emit_approval,
-            stop_if_aborted=self._stop_if_aborted,
-            turn_count=turn_count,
-        )
+        invoker = self._new_invoker(agent, turn_count)
         async for event, data in invoker.run(tool_calls, group_id=group_id):
             yield event, data
 

@@ -80,12 +80,18 @@ class AgentPorts:
         poll_inbox: Hook returning pending user messages to steer a
             running request, if any. Checked when a turn completes; any
             returned messages continue the loop instead of ending it.
+        max_tool_concurrency: Upper bound on tool calls executing at once
+            within one model response, or None for no bound. ``1``
+            serializes every call. Per-tool exclusion still applies on top:
+            a tool whose ``concurrent_safe`` flag is False runs alone
+            regardless of this bound.
     """
 
     compactor: Compactor | None = None
     approval: ApprovalManager | None = None
     begin_turn: BeginTurn | None = None
     poll_inbox: PollInbox | None = None
+    max_tool_concurrency: int | None = None
 
 
 __all__ = ["AgentPorts", "BeginTurn", "Compactor", "InjectedMessage", "PollInbox"]

@@ -153,13 +153,17 @@ It requires network access and is excluded from offline smoke.
 2. Persist the user message.
 3. Build provider messages.
 4. Consume the model stream.
-5. Persist the assistant message.
-6. Execute requested tools.
-7. Repeat until completion, input is required, execution stops, or the iteration
-   limit is reached.
+5. Execute each complete tool call as soon as its arguments finish, while the
+   rest of the model stream is still arriving. Independent calls run
+   concurrently; tools marked `concurrent_safe=False` run alone.
+6. Buffer tool messages, persist the assistant message, then flush the tool
+   results in declaration order and repeat until completion, input is required,
+   execution stops, or the iteration limit is reached.
 
 Every tool call announced to the caller receives a terminal result, error,
-rejection, or cancellation result.
+rejection, or cancellation result. Providers that only report calls at stream
+end (or batch them in `Done`) still execute every complete call, and results
+are emitted live to the caller before persistence.
 
 Hosts can use `InMemoryHierarchy` for live parent/child links and `SPAWN_DEPTH`
 for task-local delegation depth; neither performs persistence or global lookups.
@@ -252,7 +256,13 @@ the host.
 
 Register tools with `ToolRegistry` and the `@tool` decorator. Tool behaviors can
 normalize input, authorize execution, post-process results, and run success
-hooks.
+hooks. `@tool(..., concurrent_safe=False)` marks a tool that must run without
+overlapping other calls; concurrent-safe calls are scheduled together and
+non-concurrent-safe calls wait for active tools and block later calls until
+they finish. Hosts bound how many calls may execute at once with
+`AgentPorts(max_tool_concurrency=...)` (None = unbounded, 1 = fully serial).
+Tool messages are persisted after the assistant message in declaration order,
+while `TOOL_CALL`/`TOOL_RESULT` frames stream as they occur.
 
 Approvals use a process-local `InMemoryApprovalManager` by default. Subscribe to
 `APPROVAL_REQUIRED` and call:

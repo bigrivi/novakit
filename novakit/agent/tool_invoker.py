@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from dataclasses import dataclass
 
 from novakit.agent.nested_calls import NestedCallBridge
 from novakit.agent.tool_approval import ToolApprovalGate
@@ -43,10 +44,30 @@ __all__ = [
     "CANCELLED_TOOL_CONTENT",
     "REJECTED_TOOL_CONTENT",
     "ToolInvoker",
+    "ToolMessageRecord",
     "ToolOutcome",
     "has_parsable_arguments",
     "parse_tool_arguments",
 ]
+
+
+@dataclass(frozen=True)
+class ToolMessageRecord:
+    """One deferred ``role="tool"`` message produced by a tool call.
+
+    Attributes:
+        content: Message content shown to the model and UI.
+        tool_call_id: Call this message answers.
+        group_id: Group shared with the assistant message.
+        images: Optional image references produced by the tool.
+        error: Failure text recorded on the message, if any.
+    """
+
+    content: str
+    tool_call_id: str
+    group_id: str | None
+    images: list[str] | None = None
+    error: str | None = None
 
 
 class ToolInvoker:
@@ -71,6 +92,9 @@ class ToolInvoker:
         stop_if_aborted: Callable[[], Awaitable[dict | None]],
         turn_count: int = 0,
         persist: bool = True,
+        persist_tool_message: (
+            Callable[[ToolMessageRecord], Awaitable[None]] | None
+        ) = None,
     ) -> None:
         self._registry = registry
         self._session = session
@@ -85,6 +109,7 @@ class ToolInvoker:
         self._stop_if_aborted = stop_if_aborted
         self._turn_count = turn_count
         self._persist = persist
+        self._persist_tool_message = persist_tool_message
 
         self.outcome = ToolOutcome.COMPLETED
         self._executed_ids: set[str] = set()
@@ -101,6 +126,81 @@ class ToolInvoker:
             provider=provider,
             tool_schemas=tool_schemas,
             invoke_nested=self.invoke_nested,
+        )
+
+    def fork_for_call(
+        self,
+        persist_tool_message: Callable[[ToolMessageRecord], Awaitable[None]] | None = None,
+    ) -> ToolInvoker:
+        """Build an isolated invoker for one concurrent tool call.
+
+        The fork shares the registry, session, approval manager, guardrails,
+        LLM handles, abort event, and emitters, while keeping its own outcome,
+        executed-id set, and nested-call bridge so concurrent calls cannot
+        cross-deliver frames or overwrite each other's state.
+
+        Args:
+            persist_tool_message: Optional deferred persistence sink for this
+                call's tool message.
+
+        Returns:
+            A fresh invoker bound to the same turn services.
+        """
+        return ToolInvoker(
+            registry=self._registry,
+            session=self._session,
+            approval=self._approval,
+            guardrails=self._guardrails,
+            llm=self._llm,
+            model=self._model,
+            provider=self._provider,
+            abort_event=self._abort_event,
+            emit=self._emit,
+            emit_approval=self._emit_approval,
+            stop_if_aborted=self._stop_if_aborted,
+            turn_count=self._turn_count,
+            persist=self._persist,
+            persist_tool_message=persist_tool_message,
+        )
+
+    async def _write_tool_message(
+        self,
+        *,
+        content: str,
+        tool_call_id: str,
+        group_id: str | None,
+        images: list[str] | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Persist one tool message directly or through the deferred sink.
+
+        Args:
+            content: Message content shown to the model and UI.
+            tool_call_id: Call this message answers.
+            group_id: Model-turn group shared with the assistant message.
+            images: Optional image references produced by the tool.
+            error: Failure text recorded on the message, if any.
+        """
+        if not self._persist:
+            return
+        if self._persist_tool_message is not None:
+            await self._persist_tool_message(
+                ToolMessageRecord(
+                    content=content,
+                    tool_call_id=tool_call_id,
+                    group_id=group_id,
+                    images=images,
+                    error=error,
+                )
+            )
+            return
+        await self._session.add_message(
+            role="tool",
+            content=content,
+            tool_call_id=tool_call_id,
+            images=images,
+            group_id=group_id,
+            error=error,
         )
 
     def _make_nested_child(self) -> ToolInvoker:
@@ -132,12 +232,16 @@ class ToolInvoker:
         self,
         tool_calls: list,
         group_id: str | None = None,
+        *,
+        announce: bool = True,
     ) -> AsyncGenerator[AgentEventFrame, None]:
         """Execute each tool call, yielding call, result, and control events.
 
         Args:
             tool_calls: Model-requested calls to execute in order.
             group_id: Group shared by the model turn and its results.
+            announce: Whether to emit TOOL_CALL here. Streaming callers
+                announce the call at argument-completion time and pass False.
 
         Yields:
             Tool call/result frames plus approval and done frames. Nested
@@ -149,7 +253,9 @@ class ToolInvoker:
             current_session.id if current_session and current_session.id else ""
         )
         for tool_call in tool_calls:
-            async for event in self._announce(tool_call, tool_calls, group_id):
+            async for event in self._announce(
+                tool_call, tool_calls, group_id, announce=announce
+            ):
                 yield event
             if self.outcome is not ToolOutcome.COMPLETED:
                 return
@@ -293,17 +399,13 @@ class ToolInvoker:
                 # replayed on every later turn. Shrink it before it is stored.
                 images = await asyncio.to_thread(downscale_all, images)
             tool_call_id = id_of(tool_call)
-            if self._persist:
-                await self._session.add_message(
-                    role="tool",
-                    content=content,
-                    tool_call_id=tool_call_id,
-                    images=images,
-                    group_id=group_id,
-                    error=None
-                    if result.success
-                    else (content or result.error or "error"),
-                )
+            await self._write_tool_message(
+                content=content,
+                tool_call_id=tool_call_id,
+                group_id=group_id,
+                images=images,
+                error=None if result.success else (content or result.error or "error"),
+            )
             self._executed_ids.add(tool_call_id)
 
             payload = {
@@ -378,6 +480,8 @@ class ToolInvoker:
         tool_call: ToolCall,
         all_tool_calls: list,
         group_id: str | None,
+        *,
+        announce: bool = True,
     ) -> AsyncGenerator[AgentEventFrame, None]:
         """Emit the tool-call event, checking for an abort on either side of it.
 
@@ -393,8 +497,9 @@ class ToolInvoker:
             yield AgentEvent.DONE, stop_payload
             return
 
-        await self._emit(AgentEvent.TOOL_CALL, tool_call)
-        yield AgentEvent.TOOL_CALL, tool_call
+        if announce:
+            await self._emit(AgentEvent.TOOL_CALL, tool_call)
+            yield AgentEvent.TOOL_CALL, tool_call
 
         stop_payload = await self._stop_if_aborted()
         if stop_payload:
@@ -472,14 +577,12 @@ class ToolInvoker:
         every refusal is written back as the tool's own answer.
         """
         tool_call_id = id_of(tool_call)
-        if self._persist:
-            await self._session.add_message(
-                role="tool",
-                content=content,
-                tool_call_id=tool_call_id,
-                group_id=group_id,
-                error=content,
-            )
+        await self._write_tool_message(
+            content=content,
+            tool_call_id=tool_call_id,
+            group_id=group_id,
+            error=content,
+        )
         self._executed_ids.add(tool_call_id)
         return {
             "tool": name_of(tool_call),
@@ -510,14 +613,12 @@ class ToolInvoker:
             result = ToolResult(
                 success=False, content=CANCELLED_TOOL_CONTENT, error="cancelled"
             )
-            if self._persist:
-                await self._session.add_message(
-                    role="tool",
-                    content=result.content,
-                    tool_call_id=tool_call_id,
-                    group_id=group_id,
-                    error=result.content,
-                )
+            await self._write_tool_message(
+                content=result.content,
+                tool_call_id=tool_call_id,
+                group_id=group_id,
+                error=result.content,
+            )
             payload = {
                 "tool": name_of(tool_call),
                 "tool_call_id": tool_call_id,

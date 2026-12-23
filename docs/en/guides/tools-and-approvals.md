@@ -27,6 +27,16 @@ copy another registry (`ToolRegistry(source=...)`) and resolve MCP-backed
 tools by name (`from_mcp`), since per-argument host rules written for
 built-in tools do not transfer to an arbitrary server's schema.
 
+`concurrent_safe` is enforced by the turn loop. Complete tool calls are
+executed as they arrive from the provider stream: calls with
+`concurrent_safe=True` may overlap, while a call with `concurrent_safe=False`
+waits for active calls to finish, runs exclusively, and blocks later calls
+until it completes. Hosts additionally bound overlap with
+`AgentPorts(max_tool_concurrency=...)`: None is unbounded and 1 is fully
+serial. Live `TOOL_CALL`/`TOOL_RESULT` frames stream immediately; their
+messages are buffered and persisted after the assistant message in
+declaration order, keeping assistant-to-tool pairing intact.
+
 Register a host-only tool with `register_direct(..., codemode=True)`: it
 stays callable via `get()`/`call()` and survives `ToolRegistry(source=...)`
 copies, but `get_schema()` hides it from the model. `codemode` is model

@@ -86,6 +86,7 @@ class TurnStreamReader:
         self.content = ""
         self.reasoning = ""
         self.tool_calls: dict[str, ToolCall] = {}
+        self._announced_tool_calls: set[str] = set()
         self.done_content = ""
         self.tokens_input: int | None = None
         self.tokens_output: int | None = None
@@ -168,7 +169,7 @@ class TurnStreamReader:
             case RetryNotice():
                 return self._on_retry(chunk)
             case Done():
-                return self._on_done(chunk)
+                return await self._on_done(chunk)
             case Error():
                 return self._on_error(chunk)
             case ToolInputStart():
@@ -180,7 +181,7 @@ class TurnStreamReader:
             case ToolInputError():
                 return await self._on_tool_input_error(chunk)
             case ToolCall():
-                return self._on_tool_call(chunk)
+                return await self._on_tool_call(chunk)
             case _:
                 assert_never(chunk)
 
@@ -225,13 +226,16 @@ class TurnStreamReader:
             )
         ]
 
-    def _on_done(self, chunk: Done) -> list[AgentEventFrame]:
+    async def _on_done(self, chunk: Done) -> list[AgentEventFrame]:
         if chunk.aborted:
             self.outcome = TurnOutcome.STOPPED
             return [(AgentEvent.DONE, done_payload("stopped", self.content))]
         self._absorb_done(chunk)
-        self._absorb_batched_tool_calls(chunk)
-        return []
+        events: list[AgentEventFrame] = []
+        for tool_call in chunk.tool_calls or []:
+            if self._absorb_tool_call(tool_call):
+                events += await self._forward(AgentEvent.TOOL_CALL, tool_call)
+        return events
 
     def _on_error(self, chunk: Error) -> list[AgentEventFrame]:
         self.outcome = TurnOutcome.FAILED
@@ -262,8 +266,11 @@ class TurnStreamReader:
     ) -> list[AgentEventFrame]:
         return await self._forward(AgentEvent.TOOL_INPUT_ERROR, chunk)
 
-    def _on_tool_call(self, chunk: ToolCall) -> list[AgentEventFrame]:
-        self._absorb_tool_call(chunk)
+    async def _on_tool_call(self, chunk: ToolCall) -> list[AgentEventFrame]:
+        # Announced exactly once, here: the single emit+n-yield path every
+        # other forwarded event uses. Consumers dispatch on the frame.
+        if self._absorb_tool_call(chunk):
+            return await self._forward(AgentEvent.TOOL_CALL, chunk)
         return []
 
     async def _forward(
@@ -328,11 +335,20 @@ class TurnStreamReader:
             f"tokens_out={self.tokens_output} cache_read={cached} hit={hit}"
         )
 
-    def _absorb_tool_call(self, chunk: ToolCall) -> None:
-        identifier = chunk.id or chunk.name
-        if identifier:
-            self.tool_calls[identifier] = chunk
+    def _absorb_tool_call(self, chunk: ToolCall) -> bool:
+        """Store a completed call and report whether it is newly announced.
 
-    def _absorb_batched_tool_calls(self, chunk: Done) -> None:
-        for tool_call in chunk.tool_calls or []:
-            self._absorb_tool_call(tool_call)
+        Args:
+            chunk: Complete tool call emitted by the provider.
+
+        Returns:
+            True the first time this call identifier is seen.
+        """
+        identifier = chunk.id or chunk.name
+        if not identifier:
+            return False
+        newly_seen = identifier not in self._announced_tool_calls
+        self.tool_calls[identifier] = chunk
+        if newly_seen:
+            self._announced_tool_calls.add(identifier)
+        return newly_seen
