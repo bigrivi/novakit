@@ -130,7 +130,8 @@ class ToolInvoker:
 
     def fork_for_call(
         self,
-        persist_tool_message: Callable[[ToolMessageRecord], Awaitable[None]] | None = None,
+        persist_tool_message: Callable[[ToolMessageRecord], Awaitable[None]]
+        | None = None,
     ) -> ToolInvoker:
         """Build an isolated invoker for one concurrent tool call.
 
