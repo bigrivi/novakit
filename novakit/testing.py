@@ -132,6 +132,7 @@ class ScriptedRequest:
     messages: list
     tools: list[dict] | None
     model: str
+    temperature: float | None = None
 
 
 class ScriptedProvider(LLMProvider):
@@ -177,6 +178,7 @@ class ScriptedProvider(LLMProvider):
         total_timeout_seconds: int | None = None,
         session_id: str | None = None,
         reasoning_effort: str | None = None,
+        temperature: float | None = None,
         **kwargs: object,
     ) -> AsyncGenerator[ChatStreamEvent, None]:
         """Replay the next scripted turn as stream events.
@@ -202,7 +204,12 @@ class ScriptedProvider(LLMProvider):
             return
         turn = self._take_turn()
         self.requests.append(
-            ScriptedRequest(messages=list(messages), tools=tools, model=model)
+            ScriptedRequest(
+                messages=list(messages),
+                tools=tools,
+                model=model,
+                temperature=temperature,
+            )
         )
         if turn.kind == TEXT:
             yield TextDelta(content=turn.content)
@@ -236,6 +243,7 @@ class ScriptedProvider(LLMProvider):
         abort_event: asyncio.Event | None = None,
         session_id: str | None = None,
         reasoning_effort: str | None = None,
+        temperature: float | None = None,
         **kwargs: object,
     ) -> Done | Error:
         """Replay the next scripted turn without streaming.
@@ -263,6 +271,7 @@ class ScriptedProvider(LLMProvider):
             abort_event=abort_event,
             session_id=session_id,
             reasoning_effort=reasoning_effort,
+            temperature=temperature,
             **passthrough,
         ):
             if isinstance(event, (Done, Error)):

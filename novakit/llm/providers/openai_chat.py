@@ -120,6 +120,7 @@ class OpenAIProvider(HttpProvider):
         tools: list[dict] | None = None,
         session_id: str | None = None,
         reasoning_effort: str | None = None,
+        temperature: float | None = None,
     ) -> dict:
         body: dict[str, Any] = {"messages": messages}
         if model:
@@ -134,6 +135,8 @@ class OpenAIProvider(HttpProvider):
         # proxies do); the official OpenAI Chat Completions API honours it.
         prompt_caching = opts.pop("prompt_caching", True)
         body.update(opts)
+        if temperature is not None:
+            body["temperature"] = temperature
 
         # The per-turn selection, falling back to the configured default: a level
         # in config.json is what to use when nothing was picked, not a ceiling
@@ -173,6 +176,7 @@ class OpenAIProvider(HttpProvider):
         tools: list[dict] | None,
         session_id: str | None,
         reasoning_effort: str | None,
+        temperature: float | None = None,
     ) -> tuple[str, dict[str, str], dict]:
         formatted_messages = self._format_messages(messages)
         headers = self._build_headers(session_id=session_id)
@@ -187,6 +191,7 @@ class OpenAIProvider(HttpProvider):
             tools=tools,
             session_id=session_id,
             reasoning_effort=reasoning_effort,
+            temperature=temperature,
         )
         url = f"{self.base_url}/chat/completions"
         return url, headers, body

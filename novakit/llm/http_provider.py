@@ -110,6 +110,7 @@ class HttpProvider(LLMProvider):
         tools: list[dict] | None,
         session_id: str | None,
         reasoning_effort: str | None,
+        temperature: float | None = None,
     ) -> tuple[str, dict[str, str], dict]:
         """Return ``(url, headers, body)`` for one request.
 
@@ -121,6 +122,9 @@ class HttpProvider(LLMProvider):
             session_id: Session the call belongs to, for per-session hooks and
                 prompt-cache keying.
             reasoning_effort: Per-turn reasoning level, or None.
+            temperature: Per-call sampling pin, or None for the provider
+                default. Base-class callers pass it only when set, so
+                subclasses predating the parameter keep working.
         """
 
     @abstractmethod
@@ -455,6 +459,7 @@ class HttpProvider(LLMProvider):
         abort_event: asyncio.Event | None = None,
         session_id: str | None = None,
         reasoning_effort: str | None = None,
+        temperature: float | None = None,
         **kwargs: object,
     ) -> Done | Error:
         """Send one non-streaming request with retry and abort support.
@@ -471,8 +476,9 @@ class HttpProvider(LLMProvider):
         Returns:
             The parsed Done response, an Error, or an aborted Done.
         """
+        extra = {"temperature": temperature} if temperature is not None else {}
         url, headers, body = self._prepare_request(
-            messages, model, stream, tools, session_id, reasoning_effort
+            messages, model, stream, tools, session_id, reasoning_effort, **extra
         )
         connector, session = self._open_session()
         try:
@@ -527,6 +533,7 @@ class HttpProvider(LLMProvider):
         total_timeout_seconds: int | None = None,
         session_id: str | None = None,
         reasoning_effort: str | None = None,
+        temperature: float | None = None,
         **kwargs: object,
     ) -> AsyncGenerator[ChatStreamEvent, None]:
         """Stream one completion with retry, abort, and trace support.
@@ -543,8 +550,9 @@ class HttpProvider(LLMProvider):
         Yields:
             Chat stream events ending with Done or Error.
         """
+        extra = {"temperature": temperature} if temperature is not None else {}
         url, headers, body = self._prepare_request(
-            messages, model, True, tools, session_id, reasoning_effort
+            messages, model, True, tools, session_id, reasoning_effort, **extra
         )
         connector, session = self._open_session()
         timeout = self._stream_timeout(total_timeout_seconds)

@@ -357,6 +357,7 @@ class FakerLLMProvider(LLMProvider):
         abort_event: asyncio.Event | None = None,
         session_id: str | None = None,
         reasoning_effort: str | None = None,
+        temperature: float | None = None,
         **kwargs: object,
     ) -> Done | Error:
         """Return a deterministic reply without streaming.
@@ -369,6 +370,7 @@ class FakerLLMProvider(LLMProvider):
             abort_event: Accepted for interface compatibility, unused.
             session_id: Accepted for interface compatibility, unused.
             reasoning_effort: Accepted for interface compatibility, unused.
+            temperature: Accepted for interface compatibility, unused.
 
         Returns:
             A Done reply or a simulated Error.
@@ -391,6 +393,7 @@ class FakerLLMProvider(LLMProvider):
         total_timeout_seconds: int | None = None,
         session_id: str | None = None,
         reasoning_effort: str | None = None,
+        temperature: float | None = None,
         **kwargs: object,
     ) -> AsyncGenerator[ChatStreamEvent, None]:
         """Stream a deterministic reply as text, reasoning, or tool events.
@@ -403,6 +406,7 @@ class FakerLLMProvider(LLMProvider):
             total_timeout_seconds: Accepted for interface compatibility, unused.
             session_id: Accepted for interface compatibility, unused.
             reasoning_effort: Accepted for interface compatibility, unused.
+            temperature: Accepted for interface compatibility, unused.
 
         Yields:
             Chat stream events ending with Done or Error.

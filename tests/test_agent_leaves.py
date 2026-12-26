@@ -43,7 +43,7 @@ def test_agent_config_defaults_cover_nova_compat_fields() -> None:
         "ollama",
         100,
         8192,
-        0.7,
+        None,
         None,
         10,
         None,

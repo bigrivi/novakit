@@ -120,6 +120,7 @@ class OpenAIResponsesProvider(HttpProvider):
         tools: list[dict] | None = None,
         session_id: str | None = None,
         reasoning_effort: str | None = None,
+        temperature: float | None = None,
     ) -> dict:
         body: dict = {"model": model, "input": input_data}
         if stream:
@@ -136,6 +137,8 @@ class OpenAIResponsesProvider(HttpProvider):
         # Allow per-model overrides like temperature etc. (strip tools flag)
         opts.pop("tools", None)
         body.update(opts)
+        if temperature is not None:
+            body["temperature"] = temperature
 
         # Responses tools: flat {type:"function", name, description, parameters}
         if tools:
@@ -177,6 +180,7 @@ class OpenAIResponsesProvider(HttpProvider):
         tools: list[dict] | None,
         session_id: str | None,
         reasoning_effort: str | None,
+        temperature: float | None = None,
     ) -> tuple[str, dict[str, str], dict]:
         input_data = self._format_input(messages)
         body = self._build_body(
@@ -186,6 +190,7 @@ class OpenAIResponsesProvider(HttpProvider):
             tools=tools,
             session_id=session_id,
             reasoning_effort=reasoning_effort,
+            temperature=temperature,
         )
         headers = self._build_headers(session_id=session_id)
         if stream:

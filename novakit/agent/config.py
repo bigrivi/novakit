@@ -18,6 +18,7 @@ class CoreConfig(Protocol):
     provider: str
     max_iterations: int
     reasoning_effort: str | None
+    temperature: float | None
 
 
 @dataclass
@@ -38,15 +39,18 @@ class CoreAgentConfig:
     # Reasoning level for this run. None means "whatever the model config
     # declares", which is also what a provider that has no such concept gets.
     reasoning_effort: str | None = None
+    # Sampling temperature for this run. None means "send no temperature":
+    # the provider's own default (including any request_options pin) applies.
+    temperature: float | None = None
 
 
 @dataclass
 class AgentConfig:
     """Tunable inputs for one agent run.
 
-    Only ``model``, ``provider``, ``max_iterations``, and ``reasoning_effort``
-    (the :class:`CoreConfig` fields) are read by the standalone core; the rest
-    are host compatibility fields the core ignores.
+    Only ``model``, ``provider``, ``max_iterations``, ``reasoning_effort``,
+    and ``temperature`` (the :class:`CoreConfig` fields) are read by the
+    standalone core; the rest are host compatibility fields the core ignores.
 
     Field order is frozen in 0.x: do not add new host fields here, and
     removing or reordering fields is a major change.
@@ -58,8 +62,10 @@ class AgentConfig:
     max_iterations: int = 100
     # Host compatibility field; the core ignores it.
     max_tokens: int = 8192
-    # Host compatibility field; the core ignores it.
-    temperature: float = 0.7
+    # Sampling temperature for this run, read by the core. None sends no
+    # temperature, so the provider default applies; hosts that previously
+    # set 0.7 expecting it to be ignored keep that behavior only via None.
+    temperature: float | None = None
     # Host compatibility field; the core ignores it.
     tools: list | None = None
     # Host compatibility field; the core ignores it.

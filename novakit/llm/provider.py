@@ -358,12 +358,16 @@ class LLMProvider(ABC):
         abort_event: asyncio.Event | None = None,
         session_id: str | None = None,
         reasoning_effort: str | None = None,
+        temperature: float | None = None,
         **kwargs: object,
     ) -> Done | Error:
         """Run a non-streaming chat request and return the full response.
 
         ``Error`` is part of the contract: a provider that cannot answer reports
         it as a result rather than raising, so every caller handles one shape.
+
+        ``temperature`` is the caller's sampling pin for this request; None
+        means send none, leaving the provider default in effect.
         """
         pass
 
@@ -377,6 +381,7 @@ class LLMProvider(ABC):
         total_timeout_seconds: int | None = None,
         session_id: str | None = None,
         reasoning_effort: str | None = None,
+        temperature: float | None = None,
         **kwargs: object,
     ) -> AsyncGenerator[ChatStreamEvent, None]:
         """Stream one completion.

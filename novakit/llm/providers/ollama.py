@@ -164,11 +164,14 @@ class OllamaProvider(HttpProvider):
         model: str,
         stream: bool = False,
         tools: list[dict] | None = None,
+        temperature: float | None = None,
     ) -> dict:
         body = {"model": model, "messages": messages, "stream": stream}
         opts = dict(self.request_options)
         config_tools = opts.pop("tools", True)
         body.update(opts)
+        if temperature is not None:
+            body["temperature"] = temperature
 
         if config_tools:
             if tools:
@@ -245,10 +248,15 @@ class OllamaProvider(HttpProvider):
         tools: list[dict] | None,
         session_id: str | None,
         reasoning_effort: str | None,
+        temperature: float | None = None,
     ) -> tuple[str, dict[str, str], dict]:
         formatted_messages = self._format_messages(messages)
         body = self._build_body(
-            messages=formatted_messages, model=model, stream=stream, tools=tools
+            messages=formatted_messages,
+            model=model,
+            stream=stream,
+            tools=tools,
+            temperature=temperature,
         )
         return f"{self.base_url}/api/chat", {"User-Agent": self._user_agent}, body
 

@@ -302,7 +302,6 @@ async def test_core_ignores_host_only_config_fields() -> None:
         model="test",
         max_iterations=2,
         max_tokens=-1,
-        temperature=999.0,
         tools=["no-such-tool"],
         memory_review_interval=-1,
         shell_review=True,

@@ -4,6 +4,21 @@ All notable changes to `novakit` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versioning follows
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.6] - 2026-12-26
+
+### Changed
+
+- `temperature` is now a core-read per-call contract instead of a host-only
+  field: `AgentConfig.temperature`/`CoreAgentConfig.temperature` default to
+  `None` (the previously ignored `0.7` default is gone, so the default wire
+  behavior is unchanged — no temperature is sent unless one is set). When
+  set, the turn loop passes it to `LLMProvider.chat`/`chat_stream` as the
+  `temperature` keyword, and each built-in provider writes it into the
+  request body after flattening `request_options`, so a per-call pin wins
+  over a configured one without mutating the shared provider instance.
+  Providers that predate the parameter receive no new keyword when the
+  temperature is unset.
+
 ## [0.2.5] - 2026-12-23
 
 ### Changed

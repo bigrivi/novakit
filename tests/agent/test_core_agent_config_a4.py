@@ -21,6 +21,7 @@ def test_defaults() -> None:
     assert config.provider == ""
     assert config.max_iterations == 100
     assert config.reasoning_effort is None
+    assert config.temperature is None
 
 
 def test_max_iterations_matches_agent_config() -> None:
@@ -34,14 +35,21 @@ def test_satisfies_core_config_protocol() -> None:
 def test_plain_dataclass_like_agent_config() -> None:
     assert dataclasses.is_dataclass(CoreAgentConfig)
     fields = list(CoreAgentConfig.__dataclass_fields__)
-    assert fields == ["model", "provider", "max_iterations", "reasoning_effort"]
-    config = CoreAgentConfig("m", "ollama", 5, "high")
+    assert fields == [
+        "model",
+        "provider",
+        "max_iterations",
+        "reasoning_effort",
+        "temperature",
+    ]
+    config = CoreAgentConfig("m", "ollama", 5, "high", 0.0)
     assert (
         config.model,
         config.provider,
         config.max_iterations,
         config.reasoning_effort,
-    ) == ("m", "ollama", 5, "high")
+        config.temperature,
+    ) == ("m", "ollama", 5, "high", 0.0)
 
 
 def test_agent_accepts_core_agent_config() -> None:

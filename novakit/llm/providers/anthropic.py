@@ -181,6 +181,7 @@ class AnthropicProvider(HttpProvider):
         model: str,
         stream: bool = False,
         tools: list[dict] | None = None,
+        temperature: float | None = None,
     ) -> dict:
         options = dict(self.request_options)
         tools_enabled = options.pop("tools", True)
@@ -230,6 +231,8 @@ class AnthropicProvider(HttpProvider):
 
         # Flatten remaining options (including thinking, etc.)
         body.update(options)
+        if temperature is not None:
+            body["temperature"] = temperature
 
         if tools_enabled:
             formatted_tools = self._format_tools(tools)
@@ -287,12 +290,17 @@ class AnthropicProvider(HttpProvider):
         tools: list[dict] | None,
         session_id: str | None,
         reasoning_effort: str | None,
+        temperature: float | None = None,
     ) -> tuple[str, dict[str, str], dict]:
         headers = self._build_headers(session_id=session_id)
         if stream:
             headers["Accept"] = "text/event-stream"
         body = self._build_body(
-            messages=messages, model=model, stream=stream, tools=tools
+            messages=messages,
+            model=model,
+            stream=stream,
+            tools=tools,
+            temperature=temperature,
         )
         return self._endpoint(), headers, body
 

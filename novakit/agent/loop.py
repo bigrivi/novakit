@@ -18,7 +18,7 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncGenerator
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, TypedDict
 
 from novakit.agent.compaction import CompactionError
 from novakit.agent.errors import MissingProviderError
@@ -713,6 +713,16 @@ class TurnRunner:
             agent.config.model,
             len(tool_schemas) if tool_schemas else 0,
         )
+        # Only a set temperature is passed: providers predating the parameter
+        # keep receiving exactly the calls they handled before.
+        temperature: float | None = getattr(agent.config, "temperature", None)
+
+        class _TemperatureKwargs(TypedDict, total=False):
+            temperature: float
+
+        extra: _TemperatureKwargs = (
+            {"temperature": temperature} if temperature is not None else {}
+        )
         return llm.chat_stream(
             messages=messages,
             model=agent.config.model,
@@ -720,6 +730,7 @@ class TurnRunner:
             abort_event=agent._abort_event,
             session_id=session_id,
             reasoning_effort=agent.config.reasoning_effort,
+            **extra,
         )
 
     async def _stop_if_aborted(self) -> dict[str, Any] | None:
